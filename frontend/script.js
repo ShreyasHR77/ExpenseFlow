@@ -1,0 +1,1647 @@
+// ==========================================
+// EXPENSEFLOW - MAIN JAVASCRIPT
+// ==========================================
+
+const authScreen = document.getElementById("authScreen");
+const appShell = document.getElementById("appShell");
+
+const loginForm = document.getElementById("loginForm");
+const registerForm = document.getElementById("registerForm");
+const registrationOtpForm = document.getElementById("registrationOtpForm");
+const registrationOtpMessage = document.getElementById("registrationOtpMessage");
+let pendingRegistrationEmail = "";
+
+const loginMessage = document.getElementById("loginMessage");
+const registerMessage = document.getElementById("registerMessage");
+
+const expenseForm = document.getElementById("expenseForm");
+const expenseList = document.getElementById("expenseList");
+
+const budgetForm = document.getElementById("budgetForm");
+const budgetList = document.getElementById("budgetList");
+const budgetMessage = document.getElementById("budgetMessage");
+
+let allExpenses = [];
+let monthlyChart = null;
+let categoryChart = null;
+let currentBudgets = [];
+
+const categories = [
+    "Food",
+    "Travel",
+    "Shopping",
+    "Education",
+    "Entertainment",
+    "Other"
+];
+
+const categoryIcons = {
+    Food: "utensils",
+    Travel: "plane",
+    Shopping: "shopping-bag",
+    Education: "graduation-cap",
+    Entertainment: "clapperboard",
+    Other: "shapes"
+};
+
+const chartColors = [
+    "#159b62",
+    "#4285d4",
+    "#8063c9",
+    "#d98b32",
+    "#38b878",
+    "#91b7a0"
+];
+
+
+// ==========================================
+// COMMON HELPERS
+// ==========================================
+
+function formatCurrency(amount) {
+    return new Intl.NumberFormat("en-IN", {
+        style: "currency",
+        currency: "INR",
+        minimumFractionDigits: 2
+    }).format(Number(amount) || 0);
+}
+
+function formatDate(dateString) {
+    if (!dateString) return "—";
+
+    const date = new Date(dateString + "T00:00:00");
+
+    return date.toLocaleDateString("en-IN", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric"
+    });
+}
+
+function getToday() {
+    const date = new Date();
+
+    return new Date(
+        date.getTime() - date.getTimezoneOffset() * 60000
+    ).toISOString().split("T")[0];
+}
+
+function setDefaultExpenseDate() {
+    const dateInput = document.getElementById("expense_date");
+
+    if (dateInput) {
+        dateInput.value = getToday();
+    }
+}
+
+function refreshIcons() {
+    if (window.lucide) {
+        window.lucide.createIcons();
+    }
+}
+
+function escapeHtml(value) {
+    return String(value ?? "").replace(/[&<>"']/g, character => ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;"
+    })[character]);
+}
+
+async function readResponse(response) {
+    const text = await response.text();
+
+    if (!text) return {};
+
+    try {
+        return JSON.parse(text);
+    } catch {
+        throw new Error("The server returned an invalid response.");
+    }
+}
+
+function showMessage(element, message, success = false) {
+    element.textContent = message;
+    element.style.color = success ? "#087747" : "#d14343";
+}
+
+function getMonthYear(dateString) {
+    const date = new Date(dateString + "T00:00:00");
+
+    return {
+        month: date.getMonth() + 1,
+        year: date.getFullYear()
+    };
+}
+
+
+// ==========================================
+// AUTHENTICATION
+// ==========================================
+
+function showAuthScreen() {
+    authScreen.hidden = false;
+    appShell.hidden = true;
+
+    loginForm.hidden = false;
+    registerForm.hidden = true;
+    registrationOtpForm.hidden = true;
+
+    loginMessage.textContent = "";
+    registerMessage.textContent = "";
+
+    document.getElementById("authTitle").textContent =
+        "Welcome back";
+
+    document.getElementById("authSubtitle").textContent =
+        "Log in to manage your expenses.";
+
+    refreshIcons();
+}
+
+
+// Switch to registration
+document.getElementById("showRegister").addEventListener("click", () => {
+    loginForm.hidden = true;
+    registerForm.hidden = false;
+    registrationOtpForm.hidden = true;
+
+    document.getElementById("authTitle").textContent =
+        "Create your account";
+
+    document.getElementById("authSubtitle").textContent =
+        "Sign up to manage your expenses.";
+
+    loginMessage.textContent = "";
+    registerMessage.textContent = "";
+});
+
+
+// Switch to login
+document.getElementById("showLogin").addEventListener("click", () => {
+    loginForm.hidden = false;
+    registerForm.hidden = true;
+    registrationOtpForm.hidden = true;
+
+    document.getElementById("authTitle").textContent =
+        "Welcome back";
+
+    document.getElementById("authSubtitle").textContent =
+        "Log in to manage your expenses.";
+
+    loginMessage.textContent = "";
+    registerMessage.textContent = "";
+});
+
+
+// Start registration and send the email verification code.
+registerForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    showMessage(registerMessage, "Sending verification code...", true);
+
+    const data = {
+        name: document.getElementById("registerName").value.trim(),
+        email: document.getElementById("registerEmail").value.trim(),
+        password: document.getElementById("registerPassword").value
+    };
+
+    if (data.password.length < 8) {
+        showMessage(registerMessage, "Password must contain at least 8 characters.");
+        return;
+    }
+    if (data.password !== document.getElementById("confirmPassword").value) {
+        showMessage(registerMessage, "Passwords do not match.");
+        return;
+    }
+
+    try {
+        const response = await fetch("/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify(data)
+        });
+        const result = await readResponse(response);
+        if (!response.ok) {
+            showMessage(registerMessage, result.error || "Unable to start registration.");
+            return;
+        }
+
+        pendingRegistrationEmail = data.email.toLowerCase();
+        registrationOtpForm.hidden = false;
+        registerForm.hidden = true;
+        document.getElementById("authTitle").textContent = "Verify your email";
+        document.getElementById("authSubtitle").textContent = `Enter the code sent to ${pendingRegistrationEmail}. It expires in 5 minutes.`;
+        document.getElementById("registrationOtp").value = "";
+        showMessage(registrationOtpMessage, result.message || "Verification code sent.", true);
+    } catch (error) {
+        console.error("Registration error:", error);
+        showMessage(registerMessage, error.message || "Unable to connect to the server.");
+    }
+});
+
+// Verify the code; account creation happens only after successful verification.
+registrationOtpForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const otp = document.getElementById("registrationOtp").value.trim();
+    if (!/^\d{6}$/.test(otp)) {
+        showMessage(registrationOtpMessage, "Enter the 6-digit code from your email.");
+        return;
+    }
+    showMessage(registrationOtpMessage, "Verifying code...", true);
+    try {
+        const response = await fetch("/verify-registration-otp", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ email: pendingRegistrationEmail, otp })
+        });
+        const result = await readResponse(response);
+        if (!response.ok) {
+            showMessage(registrationOtpMessage, result.error || "Verification failed.");
+            return;
+        }
+        registrationOtpForm.reset();
+        registrationOtpForm.hidden = true;
+        registerForm.reset();
+        loginForm.hidden = false;
+        document.getElementById("authTitle").textContent = "Welcome back";
+        document.getElementById("authSubtitle").textContent = "Your email is verified. Log in to ExpenseFlow.";
+        document.getElementById("loginEmail").value = pendingRegistrationEmail;
+        document.getElementById("loginPassword").value = "";
+        pendingRegistrationEmail = "";
+        showMessage(loginMessage, result.message || "Account created. Please log in.", true);
+    } catch (error) {
+        console.error("OTP verification error:", error);
+        showMessage(registrationOtpMessage, error.message || "Unable to connect to the server.");
+    }
+});
+
+// Resend code (server enforces cooldown and hourly limit).
+document.getElementById("resendRegistrationOtp").addEventListener("click", async () => {
+    if (!pendingRegistrationEmail) return;
+    showMessage(registrationOtpMessage, "Requesting a new code...", true);
+    try {
+        const response = await fetch("/resend-registration-otp", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ email: pendingRegistrationEmail })
+        });
+        const result = await readResponse(response);
+        showMessage(registrationOtpMessage, result.message || result.error || "Unable to resend code.", response.ok);
+    } catch (error) {
+        showMessage(registrationOtpMessage, error.message || "Unable to connect to the server.");
+    }
+});
+
+document.getElementById("backToRegistration").addEventListener("click", () => {
+    registrationOtpForm.hidden = true;
+    registerForm.hidden = false;
+    document.getElementById("authTitle").textContent = "Create your account";
+    document.getElementById("authSubtitle").textContent = "Start managing your expenses with ExpenseFlow.";
+    showMessage(registerMessage, "You can edit your details and request a new code.");
+});
+
+// Login
+loginForm.addEventListener("submit", async event => {
+    event.preventDefault();
+
+    showMessage(loginMessage, "Logging in...", true);
+
+    const data = {
+        email: document.getElementById("loginEmail").value.trim(),
+        password: document.getElementById("loginPassword").value
+    };
+
+    try {
+        const response = await fetch("/login", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            credentials: "same-origin",
+            body: JSON.stringify(data)
+        });
+
+        const result = await readResponse(response);
+
+        if (!response.ok) {
+            showMessage(
+                loginMessage,
+                result.error || result.message || "Invalid email or password."
+            );
+            return;
+        }
+
+        loginForm.reset();
+
+        const userName =
+            result.user?.name ||
+            result.name ||
+            "User";
+
+        await showDashboard(userName);
+
+    } catch (error) {
+        console.error("Login error:", error);
+        showMessage(loginMessage, error.message || "Unable to connect to the server.");
+    }
+});
+
+
+// Logout
+document.getElementById("logoutButton").addEventListener("click", async () => {
+    try {
+        const response = await fetch("/logout", {
+            method: "POST",
+            credentials: "same-origin"
+        });
+
+        if (!response.ok) {
+            alert("Unable to log out. Please try again.");
+            return;
+        }
+
+        allExpenses = [];
+        currentBudgets = [];
+
+        if (monthlyChart) {
+            monthlyChart.destroy();
+            monthlyChart = null;
+        }
+
+        if (categoryChart) {
+            categoryChart.destroy();
+            categoryChart = null;
+        }
+
+        loginForm.reset();
+        registerForm.reset();
+        expenseForm.reset();
+
+        showAuthScreen();
+
+    } catch (error) {
+        console.error("Logout error:", error);
+        alert("Unable to connect to the server.");
+    }
+});
+
+
+// Check existing session
+async function checkSession() {
+    try {
+        const response = await fetch("/check-session", {
+            credentials: "same-origin"
+        });
+
+        const result = await readResponse(response);
+
+        if (response.ok && result.logged_in) {
+            await showDashboard(result.name || "User");
+        } else {
+            showAuthScreen();
+        }
+
+    } catch (error) {
+        console.error("Session check error:", error);
+        showAuthScreen();
+
+        showMessage(
+            loginMessage,
+            "Unable to connect to the server. Please try again."
+        );
+    }
+}
+
+
+// Show dashboard
+async function showDashboard(name) {
+    authScreen.hidden = true;
+    appShell.hidden = false;
+
+    document.getElementById("sidebarUserName").textContent = name;
+    document.getElementById("topbarUserName").textContent = name;
+
+    const initial = name.charAt(0).toUpperCase();
+
+    document.querySelector(".avatar").textContent = initial;
+    document.getElementById("topbarAvatar").textContent = initial;
+
+    setDefaultExpenseDate();
+    refreshIcons();
+
+    // Process due recurring items once when the authenticated dashboard opens.
+    try {
+        await fetch("/recurring-expenses/process-due", { method: "POST" });
+    } catch (error) {
+        console.warn("Recurring expense processing could not run.", error);
+    }
+
+    await Promise.all([
+        loadExpenses(),
+        loadBudgets()
+    ]);
+
+    generateMonthlyReport();
+}
+
+
+// ==========================================
+// DASHBOARD SUMMARY
+// ==========================================
+
+function updateDashboard(expenses) {
+    const total = expenses.reduce(
+        (sum, expense) => sum + Number(expense.amount),
+        0
+    );
+
+    const now = new Date();
+
+    const monthly = expenses
+        .filter(expense => {
+            const date = new Date(expense.expense_date + "T00:00:00");
+
+            return date.getMonth() === now.getMonth() &&
+                date.getFullYear() === now.getFullYear();
+        })
+        .reduce(
+            (sum, expense) => sum + Number(expense.amount),
+            0
+        );
+
+    const count = expenses.length;
+    const average = count ? total / count : 0;
+
+    document.getElementById("totalExpenses").textContent =
+        formatCurrency(total);
+
+    document.getElementById("monthlyExpenses").textContent =
+        formatCurrency(monthly);
+
+    document.getElementById("totalTransactions").textContent = count;
+
+    document.getElementById("averageExpense").textContent =
+        formatCurrency(average);
+
+    document.getElementById("transactionCount").textContent = count;
+}
+
+
+// ==========================================
+// CHARTS
+// ==========================================
+
+function renderCharts(expenses) {
+    const monthlyTotals = {};
+    const now = new Date();
+
+    for (let i = 5; i >= 0; i--) {
+        const date = new Date(
+            now.getFullYear(),
+            now.getMonth() - i,
+            1
+        );
+
+        const key =
+            `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+
+        monthlyTotals[key] = {
+            label: date.toLocaleString("en-IN", {
+                month: "short"
+            }),
+            amount: 0
+        };
+    }
+
+    expenses.forEach(expense => {
+        const date = new Date(expense.expense_date + "T00:00:00");
+
+        const key =
+            `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
+
+        if (monthlyTotals[key]) {
+            monthlyTotals[key].amount += Number(expense.amount);
+        }
+    });
+
+    const monthlyLabels = Object.values(monthlyTotals).map(item => item.label);
+    const monthlyValues = Object.values(monthlyTotals).map(item => item.amount);
+
+    const categoryTotals = {};
+
+    expenses.forEach(expense => {
+        categoryTotals[expense.category] =
+            (categoryTotals[expense.category] || 0) +
+            Number(expense.amount);
+    });
+
+    if (monthlyChart) monthlyChart.destroy();
+    if (categoryChart) categoryChart.destroy();
+
+    if (!window.Chart) {
+        console.error("Chart.js could not be loaded.");
+        return;
+    }
+
+    // Monthly chart
+    const monthlyCanvas = document.getElementById("monthlyChart");
+
+    monthlyChart = new Chart(monthlyCanvas, {
+        type: "bar",
+
+        data: {
+            labels: monthlyLabels,
+
+            datasets: [{
+                label: "Monthly spending",
+                data: monthlyValues,
+                backgroundColor: "#159b62",
+                hoverBackgroundColor: "#087747",
+                borderRadius: 7,
+                maxBarThickness: 42
+            }]
+        },
+
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+
+            plugins: {
+                legend: {
+                    display: false
+                },
+
+                tooltip: {
+                    callbacks: {
+                        label: context => formatCurrency(context.raw)
+                    }
+                }
+            },
+
+            scales: {
+                x: {
+                    grid: {
+                        display: false
+                    },
+                    ticks: {
+                        color: "#718076"
+                    }
+                },
+
+                y: {
+                    beginAtZero: true,
+                    grid: {
+                        color: "#edf2ee"
+                    },
+                    ticks: {
+                        color: "#718076",
+                        callback: value => "₹" + value
+                    }
+                }
+            }
+        }
+    });
+
+
+    // Category chart
+    const hasCategories = Object.keys(categoryTotals).length > 0;
+
+    categoryChart = new Chart(
+        document.getElementById("categoryChart"),
+        {
+            type: "doughnut",
+
+            data: {
+                labels: hasCategories
+                    ? Object.keys(categoryTotals)
+                    : ["No expenses yet"],
+
+                datasets: [{
+                    data: hasCategories
+                        ? Object.values(categoryTotals)
+                        : [1],
+
+                    backgroundColor: hasCategories
+                        ? chartColors
+                        : ["#e8eee9"],
+
+                    borderColor: "#ffffff",
+                    borderWidth: 4,
+                    hoverOffset: 7
+                }]
+            },
+
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                cutout: "70%",
+
+                plugins: {
+                    legend: {
+                        display: hasCategories,
+                        position: "bottom",
+                        labels: {
+                            color: "#647368",
+                            padding: 15,
+                            usePointStyle: true
+                        }
+                    },
+
+                    tooltip: {
+                        enabled: hasCategories,
+                        callbacks: {
+                            label: context =>
+                                `${context.label}: ${formatCurrency(context.raw)}`
+                        }
+                    }
+                }
+            }
+        }
+    );
+}
+
+
+// ==========================================
+// EXPENSE DISPLAY AND FILTERING
+// ==========================================
+
+function displayExpenses(expenses) {
+    expenseList.innerHTML = "";
+
+    if (!expenses.length) {
+        expenseList.innerHTML = `
+            <tr>
+                <td colspan="5" class="empty-message">
+                    No matching expenses found.
+                </td>
+            </tr>
+        `;
+        return;
+    }
+
+    expenses.forEach(expense => {
+        const row = document.createElement("tr");
+
+        const titleCell = document.createElement("td");
+        const titleWrapper = document.createElement("div");
+        titleWrapper.className = "expense-title-cell";
+
+        const iconWrapper = document.createElement("span");
+        iconWrapper.className = "expense-icon";
+
+        const iconName = categoryIcons[expense.category] || "receipt";
+
+        iconWrapper.innerHTML = `<i data-lucide="${iconName}"></i>`;
+
+        const titleText = document.createElement("span");
+        titleText.textContent = expense.title;
+
+        titleWrapper.append(iconWrapper, titleText);
+        titleCell.appendChild(titleWrapper);
+
+
+        const categoryCell = document.createElement("td");
+        const categoryBadge = document.createElement("span");
+
+        categoryBadge.className = "category-badge";
+        categoryBadge.textContent = expense.category;
+
+        categoryCell.appendChild(categoryBadge);
+
+
+        const dateCell = document.createElement("td");
+        dateCell.textContent = formatDate(expense.expense_date);
+
+
+        const amountCell = document.createElement("td");
+        amountCell.className = "amount-cell";
+        amountCell.textContent = formatCurrency(expense.amount);
+
+
+        const actionCell = document.createElement("td");
+        const actionWrapper = document.createElement("div");
+        actionWrapper.className = "row-actions";
+
+
+        const editButton = document.createElement("button");
+        editButton.type = "button";
+        editButton.className = "row-action";
+        editButton.setAttribute("aria-label", "Edit expense");
+        editButton.innerHTML = '<i data-lucide="pencil"></i>';
+
+        editButton.addEventListener("click", () => {
+            openEditDialog(expense);
+        });
+
+
+        const deleteButton = document.createElement("button");
+        deleteButton.type = "button";
+        deleteButton.className = "row-action delete";
+        deleteButton.setAttribute("aria-label", "Delete expense");
+        deleteButton.innerHTML = '<i data-lucide="trash-2"></i>';
+
+        deleteButton.addEventListener("click", () => {
+            deleteExpense(expense.id);
+        });
+
+
+        actionWrapper.append(editButton, deleteButton);
+        actionCell.appendChild(actionWrapper);
+
+        row.append(
+            titleCell,
+            categoryCell,
+            dateCell,
+            amountCell,
+            actionCell
+        );
+
+        expenseList.appendChild(row);
+    });
+
+    refreshIcons();
+}
+
+
+// Apply search, category, date and sorting
+function applyFilters() {
+    const search = document.getElementById("searchExpense")
+        .value.trim().toLowerCase();
+
+    const category = document.getElementById("filterCategory").value;
+    const date = document.getElementById("filterDate").value;
+    const sortMode = document.getElementById("sortExpenses").value;
+
+    const filtered = allExpenses.filter(expense => {
+        const title = String(expense.title || "").toLowerCase();
+        const description = String(expense.description || "").toLowerCase();
+
+        const matchesSearch =
+            title.includes(search) || description.includes(search);
+
+        const matchesCategory =
+            !category || expense.category === category;
+
+        const matchesDate =
+            !date || expense.expense_date === date;
+
+        return matchesSearch && matchesCategory && matchesDate;
+    });
+
+    filtered.sort((a, b) => {
+        if (sortMode === "oldest") {
+            return new Date(a.expense_date) - new Date(b.expense_date);
+        }
+
+        if (sortMode === "high") {
+            return Number(b.amount) - Number(a.amount);
+        }
+
+        if (sortMode === "low") {
+            return Number(a.amount) - Number(b.amount);
+        }
+
+        return new Date(b.expense_date) - new Date(a.expense_date);
+    });
+
+    displayExpenses(filtered);
+}
+
+
+// Load expenses from Flask
+async function loadExpenses() {
+    try {
+        const response = await fetch("/expenses", {
+            credentials: "same-origin"
+        });
+
+        if (response.status === 401) {
+            showAuthScreen();
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error("Unable to fetch expenses.");
+        }
+
+        const result = await readResponse(response);
+
+        allExpenses = Array.isArray(result) ? result : [];
+
+        updateDashboard(allExpenses);
+        renderCharts(allExpenses);
+        applyFilters();
+
+        displayBudgets(currentBudgets);
+
+    } catch (error) {
+        console.error("Loading expenses error:", error);
+
+        expenseList.innerHTML = `
+            <tr>
+                <td colspan="5" class="empty-message">
+                    Unable to load transactions.
+                </td>
+            </tr>
+        `;
+    }
+}
+
+
+// ==========================================
+// ADD EXPENSE
+// ==========================================
+
+expenseForm.addEventListener("submit", async event => {
+    event.preventDefault();
+
+    const data = {
+        title: document.getElementById("title").value.trim(),
+        amount: document.getElementById("amount").value,
+        category: document.getElementById("category").value,
+        expense_date: document.getElementById("expense_date").value,
+        description: document.getElementById("description").value.trim(),
+        payment_method: document.getElementById("paymentMethod").value,
+        tags: document.getElementById("expenseTags").value.trim()
+    };
+
+    if (!data.title || Number(data.amount) <= 0 || !data.category || !data.expense_date) {
+        alert("Please enter valid expense details.");
+        return;
+    }
+
+    try {
+        const response = await fetch("/add-expense", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            credentials: "same-origin",
+            body: JSON.stringify(data)
+        });
+
+        const result = await readResponse(response);
+
+        if (!response.ok) {
+            alert(result.error || result.message || "Could not add expense.");
+            return;
+        }
+
+        alert("Expense added successfully!");
+
+        expenseForm.reset();
+        setDefaultExpenseDate();
+
+        await loadExpenses();
+
+    } catch (error) {
+        console.error("Add expense error:", error);
+        alert(error.message || "Unable to connect to the server.");
+    }
+});
+
+
+// ==========================================
+// EDIT EXPENSE
+// ==========================================
+
+function openEditDialog(expense) {
+    document.getElementById("editId").value = expense.id;
+    document.getElementById("editTitle").value = expense.title;
+    document.getElementById("editAmount").value = expense.amount;
+    document.getElementById("editCategory").value = expense.category;
+    document.getElementById("editDate").value = expense.expense_date;
+
+    document.getElementById("editDescription").value = expense.description || "";
+    document.getElementById("editPaymentMethod").value = expense.payment_method || "Cash";
+    document.getElementById("editTags").value = expense.tags || "";
+
+    document.getElementById("editDialog").showModal();
+}
+
+function closeEditDialog() {
+    document.getElementById("editDialog").close();
+}
+
+document.getElementById("closeEditDialog")
+    .addEventListener("click", closeEditDialog);
+
+document.getElementById("cancelEdit")
+    .addEventListener("click", closeEditDialog);
+
+
+document.getElementById("editExpenseForm")
+    .addEventListener("submit", async event => {
+        event.preventDefault();
+
+        const id = document.getElementById("editId").value;
+
+        const data = {
+            title: document.getElementById("editTitle").value.trim(),
+            amount: document.getElementById("editAmount").value,
+            category: document.getElementById("editCategory").value,
+            expense_date: document.getElementById("editDate").value,
+            description: document.getElementById("editDescription").value.trim(),
+            payment_method: document.getElementById("editPaymentMethod").value,
+            tags: document.getElementById("editTags").value.trim()
+        };
+
+        try {
+            const response = await fetch(`/update-expense/${id}`, {
+                method: "PUT",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                credentials: "same-origin",
+                body: JSON.stringify(data)
+            });
+
+            const result = await readResponse(response);
+
+            if (!response.ok) {
+                alert(result.error || result.message || "Could not update expense.");
+                return;
+            }
+
+            closeEditDialog();
+            await loadExpenses();
+
+            alert("Expense updated successfully!");
+
+        } catch (error) {
+            console.error("Update expense error:", error);
+            alert(error.message || "Unable to update expense.");
+        }
+    });
+
+
+// ==========================================
+// DELETE EXPENSE
+// ==========================================
+
+async function deleteExpense(id) {
+    const confirmed = confirm(
+        "Are you sure you want to delete this expense?"
+    );
+
+    if (!confirmed) return;
+
+    try {
+        const response = await fetch(`/delete-expense/${id}`, {
+            method: "DELETE",
+            credentials: "same-origin"
+        });
+
+        const result = await readResponse(response);
+
+        if (!response.ok) {
+            alert(result.error || result.message || "Could not delete expense.");
+            return;
+        }
+
+        await loadExpenses();
+
+        alert("Expense deleted successfully!");
+
+    } catch (error) {
+        console.error("Delete expense error:", error);
+        alert(error.message || "Unable to connect to the server.");
+    }
+}
+
+
+// ==========================================
+// BUDGET MANAGEMENT
+// ==========================================
+
+// Save budget for current month
+budgetForm.addEventListener("submit", async event => {
+    event.preventDefault();
+
+    showMessage(budgetMessage, "Saving budget...", true);
+
+    const today = new Date();
+
+    const data = {
+        category: document.getElementById("budgetCategory").value,
+        budget_amount: document.getElementById("budgetAmount").value,
+        budget_month: today.getMonth() + 1,
+        budget_year: today.getFullYear()
+    };
+
+    if (!data.category || Number(data.budget_amount) <= 0) {
+        showMessage(budgetMessage, "Enter a valid category and budget amount.");
+        return;
+    }
+
+    try {
+        const response = await fetch("/budgets", {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json"
+            },
+            credentials: "same-origin",
+            body: JSON.stringify(data)
+        });
+
+        const result = await readResponse(response);
+
+        if (!response.ok) {
+            showMessage(
+                budgetMessage,
+                result.error || result.message || "Could not save budget."
+            );
+            return;
+        }
+
+        showMessage(budgetMessage, "Budget saved successfully!", true);
+
+        budgetForm.reset();
+
+        await loadBudgets();
+
+    } catch (error) {
+        console.error("Budget save error:", error);
+        showMessage(budgetMessage, error.message || "Unable to connect to the server.");
+    }
+});
+
+
+// Load budgets
+async function loadBudgets() {
+    try {
+        const response = await fetch("/budgets", {
+            credentials: "same-origin"
+        });
+
+        if (response.status === 401) {
+            showAuthScreen();
+            return;
+        }
+
+        if (!response.ok) {
+            throw new Error("Unable to load budgets.");
+        }
+
+        const result = await readResponse(response);
+
+        currentBudgets = Array.isArray(result) ? result : [];
+
+        displayBudgets(currentBudgets);
+
+    } catch (error) {
+        console.error("Loading budgets error:", error);
+        budgetList.innerHTML =
+            '<p class="empty-message">Unable to load budgets.</p>';
+    }
+}
+
+
+// Display budget progress
+function displayBudgets(budgets) {
+    budgetList.innerHTML = "";
+
+    if (!budgets || budgets.length === 0) {
+        budgetList.innerHTML =
+            '<p class="empty-message">No budgets created for this month.</p>';
+        return;
+    }
+
+    const now = new Date();
+
+    budgets.forEach(budget => {
+        const budgetMonth = Number(budget.budget_month);
+        const budgetYear = Number(budget.budget_year);
+
+        // Display only the current month's budgets
+        if (
+            budgetMonth &&
+            budgetYear &&
+            (budgetMonth !== now.getMonth() + 1 || budgetYear !== now.getFullYear())
+        ) {
+            return;
+        }
+
+        const limit = Number(budget.budget_amount) || 0;
+
+        const spent = allExpenses
+            .filter(expense => {
+                const date = new Date(expense.expense_date + "T00:00:00");
+
+                return expense.category === budget.category &&
+                    date.getMonth() === now.getMonth() &&
+                    date.getFullYear() === now.getFullYear();
+            })
+            .reduce((sum, expense) => sum + Number(expense.amount), 0);
+
+        const percent = limit > 0 ? (spent / limit) * 100 : 0;
+        const safePercent = Math.min(percent, 100);
+
+        let status = "Within budget";
+        let statusClass = "";
+        let progressClass = "";
+
+        if (percent >= 100) {
+            status = "Budget exceeded";
+            statusClass = "exceeded";
+            progressClass = "exceeded";
+        } else if (percent >= 80) {
+            status = "Approaching limit";
+            statusClass = "warning";
+            progressClass = "warning";
+        }
+
+        const remaining = Math.max(limit - spent, 0);
+
+        const card = document.createElement("article");
+        card.className = "budget-card";
+
+        card.innerHTML = `
+            <div class="budget-card-header">
+                <div class="budget-card-title">
+                    <i data-lucide="${categoryIcons[budget.category] || "wallet"}"></i>
+                    ${escapeHtml(budget.category)}
+                </div>
+
+                <div class="budget-amounts">
+                    <strong>${formatCurrency(spent)}</strong>
+                    / ${formatCurrency(limit)}
+                </div>
+            </div>
+
+            <div class="budget-progress-track">
+                <div
+                    class="budget-progress-fill ${progressClass}"
+                    style="width: ${safePercent}%"
+                ></div>
+            </div>
+
+            <div class="budget-card-footer">
+                <span class="budget-status ${statusClass}">
+                    ${status}
+                </span>
+
+                <span>
+                    ${percent.toFixed(0)}% used ·
+                    ${formatCurrency(remaining)} remaining
+                </span>
+            </div>
+            <div class="budget-actions" style="display:flex;gap:8px;margin-top:12px">
+                <button type="button" class="secondary-button budget-edit-button">Edit limit</button>
+                <button type="button" class="secondary-button budget-delete-button">Delete</button>
+            </div>
+        `;
+
+        card.querySelector(".budget-edit-button").addEventListener("click", async () => {
+            const entered = window.prompt(`New monthly limit for ${budget.category}:`, String(limit));
+            if (entered === null) return;
+            const newAmount = Number(entered);
+            if (!Number.isFinite(newAmount) || newAmount <= 0) {
+                alert("Enter a valid amount greater than zero.");
+                return;
+            }
+            try {
+                const response = await fetch(`/budgets/${budget.id}`, {
+                    method: "PUT",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ budget_amount: newAmount })
+                });
+                const result = await readResponse(response);
+                showMessage(budgetMessage, result.message || "Budget updated.", true);
+                await loadBudgets();
+            } catch (error) {
+                showMessage(budgetMessage, error.message, false);
+            }
+        });
+        card.querySelector(".budget-delete-button").addEventListener("click", async () => {
+            if (!window.confirm(`Delete the ${budget.category} budget for this month?`)) return;
+            try {
+                const response = await fetch(`/budgets/${budget.id}`, { method: "DELETE" });
+                const result = await readResponse(response);
+                showMessage(budgetMessage, result.message || "Budget deleted.", true);
+                await loadBudgets();
+            } catch (error) {
+                showMessage(budgetMessage, error.message, false);
+            }
+        });
+
+        budgetList.appendChild(card);
+    });
+
+    if (!budgetList.children.length) {
+        budgetList.innerHTML =
+            '<p class="empty-message">No budgets created for this month.</p>';
+    }
+
+    refreshIcons();
+}
+
+
+// ==========================================
+// SEARCH, FILTER AND SORT EVENTS
+// ==========================================
+
+document.getElementById("searchExpense")
+    .addEventListener("input", applyFilters);
+
+document.getElementById("filterCategory")
+    .addEventListener("change", applyFilters);
+
+document.getElementById("filterDate")
+    .addEventListener("change", applyFilters);
+
+document.getElementById("sortExpenses")
+    .addEventListener("change", applyFilters);
+
+
+document.getElementById("clearFilters")
+    .addEventListener("click", () => {
+        document.getElementById("searchExpense").value = "";
+        document.getElementById("filterCategory").value = "";
+        document.getElementById("filterDate").value = "";
+        document.getElementById("sortExpenses").value = "newest";
+
+        applyFilters();
+    });
+
+
+// ==========================================
+// MONTHLY REPORT
+// ==========================================
+
+function setupReportControls() {
+    const monthSelect = document.getElementById("reportMonth");
+    const yearInput = document.getElementById("reportYear");
+
+    const today = new Date();
+
+    monthSelect.innerHTML = "";
+
+    for (let month = 1; month <= 12; month++) {
+        const option = document.createElement("option");
+
+        option.value = month;
+        option.textContent = new Date(2000, month - 1, 1)
+            .toLocaleString("en-IN", { month: "long" });
+
+        monthSelect.appendChild(option);
+    }
+
+    monthSelect.value = String(today.getMonth() + 1);
+    yearInput.value = today.getFullYear();
+}
+
+
+function generateMonthlyReport() {
+    const month = Number(document.getElementById("reportMonth").value);
+    const year = Number(document.getElementById("reportYear").value);
+
+    if (!month || !year || year < 2000 || year > 2100) {
+        document.getElementById("monthlyReportResult").innerHTML =
+            '<p class="empty-message">Please select a valid month and year.</p>';
+        return;
+    }
+
+    const entries = allExpenses.filter(expense => {
+        const date = new Date(expense.expense_date + "T00:00:00");
+
+        return date.getMonth() + 1 === month &&
+            date.getFullYear() === year;
+    });
+
+    const total = entries.reduce(
+        (sum, expense) => sum + Number(expense.amount),
+        0
+    );
+
+    const average = entries.length ? total / entries.length : 0;
+
+    const byCategory = {};
+
+    entries.forEach(expense => {
+        byCategory[expense.category] =
+            (byCategory[expense.category] || 0) +
+            Number(expense.amount);
+    });
+
+    const categoryRows = Object.entries(byCategory)
+        .sort((a, b) => b[1] - a[1])
+        .map(([category, amount]) => `
+            <div class="report-category-row">
+                <span>${escapeHtml(category)}</span>
+                <strong>${formatCurrency(amount)}</strong>
+            </div>
+        `)
+        .join("");
+
+    const target = document.getElementById("monthlyReportResult");
+
+    target.innerHTML = `
+        <div class="report-summary-grid">
+            <div class="report-summary-card">
+                <span>Total spent</span>
+                <strong>${formatCurrency(total)}</strong>
+            </div>
+
+            <div class="report-summary-card">
+                <span>Transactions</span>
+                <strong>${entries.length}</strong>
+            </div>
+
+            <div class="report-summary-card">
+                <span>Average expense</span>
+                <strong>${formatCurrency(average)}</strong>
+            </div>
+        </div>
+
+        <h3>Category breakdown</h3>
+
+        <div class="report-category-list">
+            ${categoryRows || '<p class="empty-message">No expenses recorded for this month.</p>'}
+        </div>
+    `;
+}
+
+document.getElementById("generateReportButton")
+    .addEventListener("click", generateMonthlyReport);
+
+
+// ==========================================
+// CSV EXPORT
+// ==========================================
+
+function exportFilteredCsv() {
+    const search = document.getElementById("searchExpense")
+        .value.trim().toLowerCase();
+
+    const category = document.getElementById("filterCategory").value;
+    const date = document.getElementById("filterDate").value;
+
+    const rows = allExpenses.filter(expense => {
+        const title = String(expense.title || "").toLowerCase();
+        const description = String(expense.description || "").toLowerCase();
+
+        return (
+            (title.includes(search) || description.includes(search)) &&
+            (!category || expense.category === category) &&
+            (!date || expense.expense_date === date)
+        );
+    });
+
+    if (!rows.length) {
+        alert("There are no expenses to export.");
+        return;
+    }
+
+    function csvCell(value) {
+        let text = String(value ?? "");
+
+        // Reduce spreadsheet formula injection risk.
+        if (/^[=+\-@\t\r]/.test(text)) {
+            text = "'" + text;
+        }
+
+        return `"${text.replace(/"/g, '""')}"`;
+    }
+
+    const headings = [
+        "Title",
+        "Amount (INR)",
+        "Category",
+        "Date",
+        "Description"
+    ];
+
+    const csvRows = [
+        headings,
+        ...rows.map(expense => [
+            expense.title,
+            expense.amount,
+            expense.category,
+            expense.expense_date,
+            expense.description || ""
+        ])
+    ];
+
+    const csv = csvRows
+        .map(row => row.map(csvCell).join(","))
+        .join("\r\n");
+
+    const blob = new Blob(
+        ["\uFEFF" + csv],
+        { type: "text/csv;charset=utf-8;" }
+    );
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+
+    link.href = url;
+    link.download = "expenseflow-expenses.csv";
+
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    URL.revokeObjectURL(url);
+}
+
+document.getElementById("exportCsvButton")
+    .addEventListener("click", exportFilteredCsv);
+
+
+// ==========================================
+// SIDEBAR NAVIGATION
+// ==========================================
+
+document.querySelectorAll(".nav-link").forEach(link => {
+    link.addEventListener("click", () => {
+        document.querySelectorAll(".nav-link").forEach(item => {
+            item.classList.remove("active");
+        });
+
+        link.classList.add("active");
+    });
+});
+
+
+
+// Account tools: password reset, profile settings and account deletion.
+const forgotPasswordButton = document.getElementById("forgotPasswordButton");
+if (forgotPasswordButton) {
+    forgotPasswordButton.addEventListener("click", async () => {
+        const email = window.prompt("Enter your account email address:");
+        if (!email) return;
+        try {
+            const response = await fetch("/forgot-password", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ email: email.trim() })
+            });
+            const result = await readResponse(response);
+            showMessage(loginMessage, result.message || result.error || "Request completed.", response.ok);
+        } catch (error) { showMessage(loginMessage, "Unable to request password reset."); }
+    });
+}
+
+const profileButton = document.getElementById("profileButton");
+const profileDropdown = document.getElementById("profileDropdown");
+const profileMenuWrap = document.getElementById("profileMenuWrap");
+const accountModalBackdrop = document.getElementById("accountModalBackdrop");
+const editProfileForm = document.getElementById("editProfileForm");
+const changePasswordForm = document.getElementById("changePasswordForm");
+let cachedProfile = null;
+
+async function loadProfileDetails() {
+    const response = await fetch("/profile", { credentials: "same-origin" });
+    const profile = await readResponse(response);
+    if (!response.ok) throw new Error(profile.error || "Unable to load profile.");
+    cachedProfile = profile;
+    document.getElementById("dropdownName").textContent = profile.name || "Account";
+    document.getElementById("dropdownEmail").textContent = profile.email || "Email unavailable";
+    document.getElementById("dropdownAvatar").textContent = (profile.name || "U").charAt(0).toUpperCase();
+    document.getElementById("profileNameInput").value = profile.name || "";
+    document.getElementById("profileEmailInput").value = profile.email || "";
+    document.getElementById("profileCurrencyInput").value = profile.currency || "INR";
+    document.getElementById("profileDateFormatInput").value = profile.date_format || "DD-MM-YYYY";
+}
+
+function closeProfileDropdown() {
+    if (!profileDropdown || !profileButton) return;
+    profileDropdown.hidden = true;
+    profileButton.setAttribute("aria-expanded", "false");
+}
+
+if (profileButton) {
+    profileButton.addEventListener("click", async () => {
+        const opening = profileDropdown.hidden;
+        closeProfileDropdown();
+        if (!opening) return;
+        try {
+            await loadProfileDetails();
+            profileDropdown.hidden = false;
+            profileButton.setAttribute("aria-expanded", "true");
+        } catch (error) {
+            console.error("Profile load error:", error);
+            profileDropdown.hidden = false;
+            document.getElementById("dropdownEmail").textContent = error.message;
+            profileButton.setAttribute("aria-expanded", "true");
+        }
+    });
+}
+
+document.addEventListener("click", event => {
+    if (profileMenuWrap && !profileMenuWrap.contains(event.target)) closeProfileDropdown();
+});
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+        closeProfileDropdown();
+        if (accountModalBackdrop) accountModalBackdrop.hidden = true;
+    }
+});
+
+function openAccountModal(mode) {
+    closeProfileDropdown();
+    editProfileForm.hidden = mode !== "profile";
+    changePasswordForm.hidden = mode !== "password";
+    document.getElementById("accountModalTitle").textContent = mode === "profile" ? "Edit profile" : "Change password";
+    document.getElementById("profileFormMessage").textContent = "";
+    document.getElementById("passwordFormMessage").textContent = "";
+    accountModalBackdrop.hidden = false;
+    if (mode === "profile") loadProfileDetails().catch(error => {
+        document.getElementById("profileFormMessage").textContent = error.message;
+    });
+}
+
+document.getElementById("editProfileButton").addEventListener("click", () => openAccountModal("profile"));
+document.getElementById("changePasswordButton").addEventListener("click", () => openAccountModal("password"));
+document.getElementById("closeAccountModal").addEventListener("click", () => { accountModalBackdrop.hidden = true; });
+accountModalBackdrop.addEventListener("click", event => { if (event.target === accountModalBackdrop) accountModalBackdrop.hidden = true; });
+
+editProfileForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const message = document.getElementById("profileFormMessage");
+    const payload = {
+        name: document.getElementById("profileNameInput").value.trim(),
+        currency: document.getElementById("profileCurrencyInput").value.trim().toUpperCase(),
+        date_format: document.getElementById("profileDateFormatInput").value
+    };
+    try {
+        const response = await fetch("/profile", { method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify(payload) });
+        const result = await readResponse(response);
+        if (!response.ok) throw new Error(result.error || "Unable to save profile.");
+        document.getElementById("sidebarUserName").textContent = payload.name;
+        document.getElementById("topbarUserName").textContent = payload.name;
+        document.getElementById("dropdownName").textContent = payload.name;
+        document.getElementById("dropdownAvatar").textContent = payload.name.charAt(0).toUpperCase();
+        document.getElementById("topbarAvatar").textContent = payload.name.charAt(0).toUpperCase();
+        document.querySelector(".avatar").textContent = payload.name.charAt(0).toUpperCase();
+        message.textContent = "Profile updated successfully.";
+        message.className = "account-form-message success";
+        await loadProfileDetails();
+    } catch (error) {
+        message.textContent = error.message;
+        message.className = "account-form-message error";
+    }
+});
+
+changePasswordForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const message = document.getElementById("passwordFormMessage");
+    const current_password = document.getElementById("currentPasswordInput").value;
+    const new_password = document.getElementById("newPasswordInput").value;
+    const confirm = document.getElementById("confirmNewPasswordInput").value;
+    if (new_password !== confirm) { message.textContent = "New passwords do not match."; message.className = "account-form-message error"; return; }
+    try {
+        const response = await fetch("/change-password", { method: "POST", headers: { "Content-Type": "application/json" }, credentials: "same-origin", body: JSON.stringify({ current_password, new_password }) });
+        const result = await readResponse(response);
+        if (!response.ok) throw new Error(result.error || "Unable to change password.");
+        message.textContent = result.message || "Password changed. Please log in again.";
+        message.className = "account-form-message success";
+        changePasswordForm.reset();
+        setTimeout(() => document.getElementById("logoutButton").click(), 900);
+    } catch (error) {
+        message.textContent = error.message;
+        message.className = "account-form-message error";
+    }
+});
+
+// Theme preference is saved locally in the browser.
+const themeToggle = document.getElementById("themeToggle");
+function applyTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    if (themeToggle) {
+        themeToggle.innerHTML = theme === "dark" ? '<i data-lucide="sun"></i>' : '<i data-lucide="moon"></i>';
+        themeToggle.setAttribute("aria-label", theme === "dark" ? "Switch to light theme" : "Switch to dark theme");
+        refreshIcons();
+    }
+}
+applyTheme(localStorage.getItem("expenseflow-theme") || "light");
+if (themeToggle) themeToggle.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    localStorage.setItem("expenseflow-theme", next);
+    applyTheme(next);
+});
+
+// Consume one-time password reset links supplied in the URL query string.
+const resetToken = new URLSearchParams(window.location.search).get("reset_token");
+if (resetToken) {
+    const newPassword = window.prompt("Enter your new password (at least 8 characters):");
+    if (newPassword) {
+        fetch("/reset-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: resetToken, password: newPassword }) })
+            .then(readResponse).then(result => { alert(result.message || result.error); history.replaceState({}, document.title, window.location.pathname); })
+            .catch(() => alert("Unable to reset password."));
+    }
+}
+
+// ==========================================
+// START APPLICATION
+// ==========================================
+
+setupReportControls();
+setDefaultExpenseDate();
+refreshIcons();
+checkSession();

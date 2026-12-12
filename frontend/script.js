@@ -2,6 +2,166 @@
 // EXPENSEFLOW - MAIN JAVASCRIPT
 // ==========================================
 
+
+// ==========================================
+// EXPENSEFLOW CUSTOM NOTIFICATIONS & DIALOGS
+// ==========================================
+(function installExpenseFlowFeedbackUI() {
+    if (document.getElementById("efToastRegion")) return;
+
+    const toastRegion = document.createElement("div");
+    toastRegion.id = "efToastRegion";
+    toastRegion.className = "ef-toast-region";
+    toastRegion.setAttribute("aria-live", "polite");
+    toastRegion.setAttribute("aria-atomic", "false");
+    document.body.appendChild(toastRegion);
+
+    const dialog = document.createElement("dialog");
+    dialog.id = "efPromptDialog";
+    dialog.className = "ef-dialog";
+    dialog.innerHTML = `
+        <form method="dialog" class="ef-dialog-card" id="efPromptForm">
+            <div class="ef-dialog-heading">
+                <span class="ef-dialog-icon" id="efDialogIcon" aria-hidden="true">✉</span>
+                <button type="button" class="ef-dialog-close" id="efDialogClose" aria-label="Close">×</button>
+            </div>
+            <h2 id="efDialogTitle">Enter details</h2>
+            <p id="efDialogDescription"></p>
+            <label class="ef-dialog-label" id="efDialogLabel" for="efDialogInput">Value</label>
+            <input class="ef-dialog-input" id="efDialogInput" autocomplete="off">
+            <p class="ef-dialog-error" id="efDialogError" role="alert"></p>
+            <div class="ef-dialog-actions">
+                <button type="button" class="ef-dialog-secondary" id="efDialogCancel">Cancel</button>
+                <button type="submit" class="ef-dialog-primary" id="efDialogSubmit">Continue</button>
+            </div>
+        </form>`;
+    document.body.appendChild(dialog);
+
+    window.showToast = function(message, type = "info", duration = 3400) {
+        if (!message) return;
+        const toast = document.createElement("div");
+        toast.className = `ef-toast ef-toast-${type}`;
+        const icon = type === "success" ? "✓" : type === "error" ? "!" : type === "warning" ? "⚠" : "i";
+        const content = document.createElement("span");
+        content.className = "ef-toast-message";
+        content.textContent = String(message);
+        const mark = document.createElement("span");
+        mark.className = "ef-toast-mark";
+        mark.setAttribute("aria-hidden", "true");
+        mark.textContent = icon;
+        const close = document.createElement("button");
+        close.className = "ef-toast-close";
+        close.type = "button";
+        close.setAttribute("aria-label", "Dismiss notification");
+        close.textContent = "×";
+        close.addEventListener("click", () => toast.remove());
+        toast.append(mark, content, close);
+        toastRegion.appendChild(toast);
+        window.setTimeout(() => {
+            toast.classList.add("ef-toast-leave");
+            window.setTimeout(() => toast.remove(), 220);
+        }, duration);
+    };
+
+    window.showInputDialog = function({
+        title = "Enter details", description = "", label = "Value",
+        placeholder = "", value = "", type = "text", autocomplete = "off",
+        submitText = "Continue", required = true, minLength = 0
+    } = {}) {
+        return new Promise(resolve => {
+            const input = dialog.querySelector("#efDialogInput");
+            const form = dialog.querySelector("#efPromptForm");
+            const finish = result => {
+                dialog.close();
+                resolve(result);
+            };
+            dialog.querySelector("#efDialogTitle").textContent = title;
+            dialog.querySelector("#efDialogDescription").textContent = description;
+            dialog.querySelector("#efDialogLabel").textContent = label;
+            dialog.querySelector("#efDialogSubmit").textContent = submitText;
+            input.type = type;
+            input.autocomplete = autocomplete;
+            input.placeholder = placeholder;
+            input.value = value;
+            input.required = required;
+            input.minLength = minLength;
+            dialog.querySelector("#efDialogError").textContent = "";
+            if (typeof dialog.showModal === "function") dialog.showModal();
+            else dialog.setAttribute("open", "");
+            window.setTimeout(() => input.focus(), 30);
+
+            const onSubmit = event => {
+                event.preventDefault();
+                const entered = input.value.trim();
+                if (required && !entered) {
+                    dialog.querySelector("#efDialogError").textContent = "This field is required.";
+                    input.focus();
+                    return;
+                }
+                if (minLength && entered.length < minLength) {
+                    dialog.querySelector("#efDialogError").textContent = `Enter at least ${minLength} characters.`;
+                    input.focus();
+                    return;
+                }
+                cleanup();
+                finish(entered);
+            };
+            const onCancel = () => { cleanup(); finish(null); };
+            const cleanup = () => {
+                form.removeEventListener("submit", onSubmit);
+                dialog.querySelector("#efDialogCancel").removeEventListener("click", onCancel);
+                dialog.querySelector("#efDialogClose").removeEventListener("click", onCancel);
+                dialog.removeEventListener("cancel", onNativeCancel);
+            };
+            const onNativeCancel = () => { cleanup(); resolve(null); };
+            form.addEventListener("submit", onSubmit);
+            dialog.querySelector("#efDialogCancel").addEventListener("click", onCancel);
+            dialog.querySelector("#efDialogClose").addEventListener("click", onCancel);
+            dialog.addEventListener("cancel", onNativeCancel, { once: true });
+        });
+    };
+
+    window.showConfirmDialog = function({
+        title = "Are you sure?", description = "This action cannot be undone.",
+        confirmText = "Confirm", danger = false
+    } = {}) {
+        return new Promise(resolve => {
+            const content = document.createElement("div");
+            content.className = "ef-confirm-card";
+            const heading = document.createElement("h2");
+            heading.textContent = title;
+            const message = document.createElement("p");
+            message.textContent = description;
+            const actions = document.createElement("div");
+            actions.className = "ef-dialog-actions";
+            const cancel = document.createElement("button");
+            cancel.type = "button";
+            cancel.className = "ef-dialog-secondary";
+            cancel.textContent = "Cancel";
+            const confirm = document.createElement("button");
+            confirm.type = "button";
+            confirm.className = danger ? "ef-dialog-danger" : "ef-dialog-primary";
+            confirm.textContent = confirmText;
+            actions.append(cancel, confirm);
+            content.append(heading, message, actions);
+            const confirmDialog = document.createElement("dialog");
+            confirmDialog.className = "ef-dialog";
+            confirmDialog.appendChild(content);
+            document.body.appendChild(confirmDialog);
+            const finish = value => {
+                confirmDialog.close();
+                confirmDialog.remove();
+                resolve(value);
+            };
+            cancel.addEventListener("click", () => finish(false));
+            confirm.addEventListener("click", () => finish(true));
+            confirmDialog.addEventListener("cancel", () => finish(false), { once: true });
+            confirmDialog.showModal();
+            confirm.focus();
+        });
+    };
+})();
+
 // Attach the session-bound CSRF token to every state-changing API request.
 // GET requests remain unchanged; the token is fetched lazily and refreshed if needed.
 const expenseFlowNativeFetch = window.fetch.bind(window);
@@ -45,7 +205,7 @@ window.fetch = async (resource, options = {}) => {
     });
 
     const requestUrl = typeof resource === "string" ? resource : resource.url;
-    const sessionChangingRoute = /\/(login|logout|verify-registration-otp|delete-account)$/.test(new URL(requestUrl, window.location.origin).pathname);
+    const sessionChangingRoute = /\/(login|google-login|logout|verify-registration-otp|delete-account)$/.test(new URL(requestUrl, window.location.origin).pathname);
     if (response.ok && sessionChangingRoute) {
         // These routes may clear or replace the Flask session. Fetch a fresh token
         // before the next state-changing request.
@@ -455,6 +615,111 @@ loginForm.addEventListener("submit", async event => {
 });
 
 
+// Google Identity Services: the ID token is verified by Flask, never trusted in the browser.
+const googleLoginMessage = document.getElementById("googleLoginMessage");
+const googleSignInSection = document.getElementById("googleSignInSection");
+
+async function handleGoogleCredential(response) {
+    showMessage(googleLoginMessage, "Signing in with Google...", true);
+    try {
+        const result = await fetch("/google-login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({ credential: response.credential })
+        });
+        const data = await readResponse(result);
+        if (!result.ok) {
+            showMessage(googleLoginMessage, data.error || "Google sign-in failed.");
+            return;
+        }
+        showMessage(googleLoginMessage, "");
+        await showDashboard(data.user?.name || "User");
+    } catch (error) {
+        console.error("Google sign-in error:", error);
+        showMessage(googleLoginMessage, error.message || "Unable to connect to the server.");
+    }
+}
+window.handleGoogleCredential = handleGoogleCredential;
+async function handleGoogleLinkCredential(response) {
+    const message = document.getElementById("googleLinkMessage");
+
+    message.textContent = "Verifying your Google account...";
+    message.className = "account-form-message";
+
+    try {
+        const result = await fetch("/link-google-account", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            credentials: "same-origin",
+            body: JSON.stringify({
+                credential: response.credential
+            })
+        });
+
+        const data = await readResponse(result);
+
+        if (!result.ok) {
+            throw new Error(data.error || "Unable to link Google account.");
+        }
+
+        message.textContent = data.message || "Google account linked successfully!";
+        message.className = "account-form-message success";
+
+    } catch (error) {
+        console.error("Google account linking error:", error);
+        message.textContent = error.message;
+        message.className = "account-form-message error";
+    }
+}
+
+window.handleGoogleLinkCredential = handleGoogleLinkCredential;
+async function initializeGoogleSignIn() {
+    if (!googleSignInSection) return;
+    try {
+        const configResponse = await fetch("/google-client-config", { credentials: "same-origin" });
+        const config = await readResponse(configResponse);
+        if (!configResponse.ok || !config.client_id) {
+            googleSignInSection.hidden = true;
+            return;
+        }
+        const loadGoogleScript = () => new Promise((resolve, reject) => {
+            if (window.google?.accounts?.id) return resolve();
+            const existing = document.querySelector('script[data-google-identity="true"]');
+            if (existing) {
+                existing.addEventListener("load", resolve, { once: true });
+                existing.addEventListener("error", reject, { once: true });
+                return;
+            }
+            const script = document.createElement("script");
+            script.src = "https://accounts.google.com/gsi/client";
+            script.async = true;
+            script.defer = true;
+            script.dataset.googleIdentity = "true";
+            script.onload = resolve;
+            script.onerror = reject;
+            document.head.appendChild(script);
+        });
+        await loadGoogleScript();
+        window.googleClientId = config.client_id;
+        window.google.accounts.id.initialize({
+            client_id: config.client_id,
+            callback: window.handleGoogleCredential,
+            auto_select: false,
+            cancel_on_tap_outside: true
+        });
+        window.google.accounts.id.renderButton(
+            document.getElementById("googleSignInButton"),
+            { theme: "outline", size: "large", shape: "rectangular", text: "continue_with", width: 320 }
+        );
+    } catch (error) {
+        console.error("Google Sign-In initialization failed:", error);
+        googleSignInSection.hidden = true;
+    }
+}
+initializeGoogleSignIn();
+
+
 // Logout
 document.getElementById("logoutButton").addEventListener("click", async () => {
     try {
@@ -464,7 +729,7 @@ document.getElementById("logoutButton").addEventListener("click", async () => {
         });
 
         if (!response.ok) {
-            alert("Unable to log out. Please try again.");
+            showToast("Unable to log out. Please try again.", "error");
             return;
         }
 
@@ -489,7 +754,7 @@ document.getElementById("logoutButton").addEventListener("click", async () => {
 
     } catch (error) {
         console.error("Logout error:", error);
-        alert("Unable to connect to the server.");
+        showToast("Unable to connect to the server.", "error");
     }
 });
 
@@ -529,10 +794,6 @@ async function showDashboard(name) {
     document.getElementById("sidebarUserName").textContent = name;
     document.getElementById("topbarUserName").textContent = name;
 
-    const initial = name.charAt(0).toUpperCase();
-
-    document.querySelector(".avatar").textContent = initial;
-    document.getElementById("topbarAvatar").textContent = initial;
 
     setDefaultExpenseDate();
     refreshIcons();
@@ -546,7 +807,8 @@ async function showDashboard(name) {
 
     await Promise.all([
         loadExpenses(),
-        loadBudgets()
+        loadBudgets(),
+        loadIncome()
     ]);
 
     generateMonthlyReport();
@@ -974,7 +1236,7 @@ expenseForm.addEventListener("submit", async event => {
     };
 
     if (!data.title || Number(data.amount) <= 0 || !data.category || !data.expense_date) {
-        alert("Please enter valid expense details.");
+        showToast("Please enter valid expense details.", "error");
         return;
     }
 
@@ -991,11 +1253,11 @@ expenseForm.addEventListener("submit", async event => {
         const result = await readResponse(response);
 
         if (!response.ok) {
-            alert(result.error || result.message || "Could not add expense.");
+            showToast(result.error || result.message || "Could not add expense.", "error");
             return;
         }
 
-        alert("Expense added successfully!");
+        showToast("Expense added successfully!", "success");
 
         expenseForm.reset();
         setDefaultExpenseDate();
@@ -1004,7 +1266,7 @@ expenseForm.addEventListener("submit", async event => {
 
     } catch (error) {
         console.error("Add expense error:", error);
-        alert(error.message || "Unable to connect to the server.");
+        showToast(error.message || "Unable to connect to the server.", "error");
     }
 });
 
@@ -1067,18 +1329,18 @@ document.getElementById("editExpenseForm")
             const result = await readResponse(response);
 
             if (!response.ok) {
-                alert(result.error || result.message || "Could not update expense.");
+                showToast(result.error || result.message || "Could not update expense.", "error");
                 return;
             }
 
             closeEditDialog();
             await loadExpenses();
 
-            alert("Expense updated successfully!");
+            showToast("Expense updated successfully!", "success");
 
         } catch (error) {
             console.error("Update expense error:", error);
-            alert(error.message || "Unable to update expense.");
+            showToast(error.message || "Unable to update expense.", "error");
         }
     });
 
@@ -1088,9 +1350,12 @@ document.getElementById("editExpenseForm")
 // ==========================================
 
 async function deleteExpense(id) {
-    const confirmed = confirm(
-        "Are you sure you want to delete this expense?"
-    );
+    const confirmed = await showConfirmDialog({
+        title: "Delete this expense?",
+        description: "This transaction will be permanently removed.",
+        confirmText: "Delete expense",
+        danger: true
+    });
 
     if (!confirmed) return;
 
@@ -1103,17 +1368,17 @@ async function deleteExpense(id) {
         const result = await readResponse(response);
 
         if (!response.ok) {
-            alert(result.error || result.message || "Could not delete expense.");
+            showToast(result.error || result.message || "Could not delete expense.", "error");
             return;
         }
 
         await loadExpenses();
 
-        alert("Expense deleted successfully!");
+        showToast("Expense deleted successfully!", "success");
 
     } catch (error) {
         console.error("Delete expense error:", error);
-        alert(error.message || "Unable to connect to the server.");
+        showToast(error.message || "Unable to connect to the server.", "error");
     }
 }
 
@@ -1301,11 +1566,19 @@ function displayBudgets(budgets) {
         `;
 
         card.querySelector(".budget-edit-button").addEventListener("click", async () => {
-            const entered = window.prompt(`New monthly limit for ${budget.category}:`, String(limit));
+            const entered = await showInputDialog({
+                title: `Edit ${budget.category} budget`,
+                description: "Set a new monthly spending limit.",
+                label: "Monthly limit",
+                value: String(limit),
+                type: "number",
+                placeholder: "Enter amount",
+                submitText: "Save limit"
+            });
             if (entered === null) return;
             const newAmount = Number(entered);
             if (!Number.isFinite(newAmount) || newAmount <= 0) {
-                alert("Enter a valid amount greater than zero.");
+                showToast("Enter a valid amount greater than zero.", "error");
                 return;
             }
             try {
@@ -1322,7 +1595,12 @@ function displayBudgets(budgets) {
             }
         });
         card.querySelector(".budget-delete-button").addEventListener("click", async () => {
-            if (!window.confirm(`Delete the ${budget.category} budget for this month?`)) return;
+            if (!await showConfirmDialog({
+                title: "Delete budget?",
+                description: `The ${budget.category} budget for this month will be removed.`,
+                confirmText: "Delete budget",
+                danger: true
+            })) return;
             try {
                 const response = await fetch(`/budgets/${budget.id}`, { method: "DELETE" });
                 const result = await readResponse(response);
@@ -1497,7 +1775,7 @@ function exportFilteredCsv() {
     });
 
     if (!rows.length) {
-        alert("There are no expenses to export.");
+        showToast("There are no expenses to export.", "error");
         return;
     }
 
@@ -1567,7 +1845,9 @@ const navSectionNames = {
     overview: "Overview",
     transactions: "Transactions",
     "add-expense": "Add expense",
-    budgets: "Budgets"
+    "monthly-report": "Monthly Report",
+    budgets: "Budgets",
+    income: "Income"
 };
 
 function setActiveNavigation(sectionId, updateHash = false) {
@@ -1596,6 +1876,37 @@ sidebarLinks.forEach(link => {
     });
 });
 
+// More menu: toggle on click, close after navigation, outside click, or Escape.
+const moreMenuButton = document.getElementById("moreMenuButton");
+const moreMenu = document.getElementById("moreMenu");
+const moreNavItem = document.getElementById("moreNavItem");
+
+function closeMoreMenu() {
+    if (!moreMenuButton || !moreMenu) return;
+    moreMenu.hidden = true;
+    moreMenuButton.setAttribute("aria-expanded", "false");
+}
+
+if (moreMenuButton && moreMenu && moreNavItem) {
+    moreMenuButton.addEventListener("click", () => {
+        const willOpen = moreMenu.hidden;
+        moreMenu.hidden = !willOpen;
+        moreMenuButton.setAttribute("aria-expanded", String(willOpen));
+    });
+
+    moreMenu.querySelectorAll(".more-menu-link").forEach(link => {
+        link.addEventListener("click", closeMoreMenu);
+    });
+
+    document.addEventListener("click", event => {
+        if (!moreNavItem.contains(event.target)) closeMoreMenu();
+    });
+
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape") closeMoreMenu();
+    });
+}
+
 // Scroll Spy: keep the sidebar and breadcrumb synchronized with natural scrolling.
 let scrollSpyTicking = false;
 function updateNavigationFromScroll() {
@@ -1604,12 +1915,12 @@ function updateNavigationFromScroll() {
     window.requestAnimationFrame(() => {
         const marker = (document.querySelector(".topbar")?.getBoundingClientRect().bottom || 0) + 28;
         let currentId = "overview";
-        ["transactions", "add-expense", "budgets"].forEach(id => {
+        ["transactions", "add-expense", "monthly-report", "budgets", "income"].forEach(id => {
             const section = document.getElementById(id);
             if (section && section.getBoundingClientRect().top <= marker) currentId = id;
         });
         const pageBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
-        if (pageBottom) currentId = "budgets";
+        if (pageBottom) currentId = "income";
         setActiveNavigation(currentId, false);
         scrollSpyTicking = false;
     });
@@ -1630,7 +1941,15 @@ updateNavigationFromScroll();
 const forgotPasswordButton = document.getElementById("forgotPasswordButton");
 if (forgotPasswordButton) {
     forgotPasswordButton.addEventListener("click", async () => {
-        const email = window.prompt("Enter your account email address:");
+        const email = await showInputDialog({
+            title: "Reset your password",
+            description: "Enter your registered email address. If the account exists, we'll send password reset instructions.",
+            label: "Email address",
+            type: "email",
+            autocomplete: "email",
+            placeholder: "you@example.com",
+            submitText: "Send reset link"
+        });
         if (!email) return;
         try {
             const response = await fetch("/forgot-password", {
@@ -1658,7 +1977,6 @@ async function loadProfileDetails() {
     cachedProfile = profile;
     document.getElementById("dropdownName").textContent = profile.name || "Account";
     document.getElementById("dropdownEmail").textContent = profile.email || "Email unavailable";
-    document.getElementById("dropdownAvatar").textContent = (profile.name || "U").charAt(0).toUpperCase();
     document.getElementById("profileNameInput").value = profile.name || "";
     document.getElementById("profileEmailInput").value = profile.email || "";
     document.getElementById("profileCurrencyInput").value = profile.currency || "INR";
@@ -1711,6 +2029,7 @@ function openAccountModal(mode) {
     if (mode === "profile") loadProfileDetails().catch(error => {
         document.getElementById("profileFormMessage").textContent = error.message;
     });
+
 }
 
 document.getElementById("editProfileButton").addEventListener("click", () => openAccountModal("profile"));
@@ -1733,9 +2052,6 @@ editProfileForm.addEventListener("submit", async event => {
         document.getElementById("sidebarUserName").textContent = payload.name;
         document.getElementById("topbarUserName").textContent = payload.name;
         document.getElementById("dropdownName").textContent = payload.name;
-        document.getElementById("dropdownAvatar").textContent = payload.name.charAt(0).toUpperCase();
-        document.getElementById("topbarAvatar").textContent = payload.name.charAt(0).toUpperCase();
-        document.querySelector(".avatar").textContent = payload.name.charAt(0).toUpperCase();
         message.textContent = "Profile updated successfully.";
         message.className = "account-form-message success";
         await loadProfileDetails();
@@ -1787,12 +2103,33 @@ if (themeToggle) themeToggle.addEventListener("click", () => {
 // Consume one-time password reset links supplied in the URL query string.
 const resetToken = new URLSearchParams(window.location.search).get("reset_token");
 if (resetToken) {
-    const newPassword = window.prompt("Enter your new password (at least 8 characters):");
-    if (newPassword) {
-        fetch("/reset-password", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: resetToken, password: newPassword }) })
-            .then(readResponse).then(result => { alert(result.message || result.error); history.replaceState({}, document.title, window.location.pathname); })
-            .catch(() => alert("Unable to reset password."));
-    }
+    (async () => {
+        const newPassword = await showInputDialog({
+            title: "Choose a new password",
+            description: "Enter a new password with at least 8 characters.",
+            label: "New password",
+            type: "password",
+            autocomplete: "new-password",
+            placeholder: "At least 8 characters",
+            minLength: 8,
+            submitText: "Update password"
+        });
+        if (newPassword) {
+            try {
+                const response = await fetch("/reset-password", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ token: resetToken, password: newPassword })
+                });
+                const result = await readResponse(response);
+                showToast(result.message || result.error || "Password reset request completed.", response.ok ? "success" : "error");
+            } catch (error) {
+                showToast("Unable to reset password.", "error");
+            } finally {
+                history.replaceState({}, document.title, window.location.pathname);
+            }
+        }
+    })();
 }
 
 // ==========================================
@@ -1804,3 +2141,75 @@ setDefaultExpenseDate();
 updateCurrencySymbols();
 refreshIcons();
 checkSession();
+
+// Income tracking
+const incomeForm = document.getElementById("incomeForm");
+const incomeList = document.getElementById("incomeList");
+const incomeDateInput = document.getElementById("incomeDate");
+if (incomeDateInput && !incomeDateInput.value) incomeDateInput.value = new Date().toISOString().slice(0, 10);
+
+async function loadIncome() {
+    if (!incomeList) return;
+    try {
+        const response = await fetch("/income");
+        if (!response.ok) throw new Error("Unable to load income records.");
+        const data = await response.json();
+        if (!data.income || !data.income.length) {
+            incomeList.innerHTML = '<p class="empty-message">No income records yet. Add your first income above.</p>';
+            return;
+        }
+        incomeList.innerHTML = data.income.map(item => `
+            <article class="income-entry" data-income-id="${Number(item.id)}">
+                <div class="income-entry-details"><strong>${escapeIncomeText(item.title)}</strong><span>${escapeIncomeText(item.category)} · ${escapeIncomeText(item.income_date)}${item.source ? ' · ' + escapeIncomeText(item.source) : ''}</span></div>
+                <strong class="income-entry-amount">+${Number(item.amount).toFixed(2)}</strong>
+                <button type="button" class="secondary-button income-delete" data-id="${Number(item.id)}">Delete</button>
+            </article>`).join("");
+    } catch (error) {
+        incomeList.innerHTML = `<p class="empty-message">${escapeIncomeText(error.message)}</p>`;
+    }
+}
+
+function escapeIncomeText(value) {
+    return String(value ?? "").replace(/[&<>"']/g, char => ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"}[char]));
+}
+
+if (incomeForm) {
+    incomeForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        const payload = {
+            title: document.getElementById("incomeTitle").value.trim(),
+            amount: document.getElementById("incomeAmount").value,
+            category: document.getElementById("incomeCategory").value,
+            source: document.getElementById("incomeSource").value.trim(),
+            income_date: document.getElementById("incomeDate").value
+        };
+        try {
+            const response = await fetch("/income", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload)});
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Unable to save income.");
+            incomeForm.reset();
+            incomeDateInput.value = new Date().toISOString().slice(0,10);
+            if (window.showToast) showToast("Income added successfully.", "success");
+            await loadIncome();
+        } catch (error) {
+            if (window.showToast) showToast(error.message, "error");
+        }
+    });
+}
+
+if (incomeList) {
+    incomeList.addEventListener("click", async event => {
+        const button = event.target.closest(".income-delete");
+        if (!button) return;
+        if (!window.confirm("Delete this income record?")) return;
+        try {
+            const response = await fetch(`/income/${Number(button.dataset.id)}`, {method:"DELETE"});
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || "Unable to delete income.");
+            await loadIncome();
+            if (window.showToast) showToast("Income deleted.", "success");
+        } catch (error) { if (window.showToast) showToast(error.message, "error"); }
+    });
+}
+
+

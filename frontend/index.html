@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#f3f7fd">
+    <meta name="description" content="Track expenses, manage budgets, and understand your personal spending.">
     <title>ExpenseFlow — Personal Finance</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -11,7 +12,7 @@
 
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
-    <link rel="stylesheet" href="style.css?v=white-azure-final-1">
+    <link rel="stylesheet" href="style.css?v=phase3-emerald-navbar">
 </head>
 
 <body>
@@ -19,11 +20,8 @@
     <!-- LOGIN AND REGISTRATION -->
     <section class="auth-screen" id="authScreen">
         <div class="auth-card">
-            <a href="#" class="auth-brand">
-                <span class="brand-mark">
-                    <i data-lucide="wallet"></i>
-                </span>
-                <span>ExpenseFlow</span>
+            <a href="#" class="auth-brand" aria-label="ExpenseFlow">
+                <span class="wordmark-expense">Expense</span><span class="wordmark-flow">Flow</span>
             </a>
 
             <div class="auth-heading">
@@ -62,6 +60,12 @@
                     <button type="button" id="showRegister">Create an account</button>
                 </p>
             </form>
+
+            <div id="googleSignInSection" class="google-signin-section">
+                <div class="auth-divider"><span>OR</span></div>
+                <div id="googleSignInButton" class="google-signin-button"></div>
+                <p class="auth-message" id="googleLoginMessage" role="alert"></p>
+            </div>
 
             <!-- REGISTRATION FORM -->
             <form id="registerForm" class="auth-form" hidden>
@@ -126,36 +130,36 @@
 
         <!-- SIDEBAR -->
         <aside class="sidebar">
-            <a href="#overview" class="brand">
-                <span class="brand-mark">
-                    <i data-lucide="wallet"></i>
-                </span>
-                <span class="brand-name">
-                    Expense<span>Flow</span>
-                </span>
+            <a href="#overview" class="brand" aria-label="ExpenseFlow home">
+                <span class="wordmark-expense">Expense</span><span class="wordmark-flow">Flow</span>
             </a>
 
             <div class="workspace-label">WORKSPACE</div>
 
             <nav class="sidebar-nav">
-                <a href="#overview" class="nav-link active">
+                <a href="#overview" class="nav-link active" aria-label="Overview" title="Overview">
                     <i data-lucide="layout-dashboard"></i>
                     <span>Overview</span>
                 </a>
 
-                <a href="#transactions" class="nav-link">
+                <a href="#transactions" class="nav-link" aria-label="Transactions" title="Transactions">
                     <i data-lucide="arrow-left-right"></i>
                     <span>Transactions</span>
                 </a>
 
-                <a href="#add-expense" class="nav-link">
+                <a href="#add-expense" class="nav-link" aria-label="Add expense" title="Add expense">
                     <i data-lucide="circle-plus"></i>
                     <span>Add expense</span>
                 </a>
 
-                <a href="#budgets" class="nav-link">
+                <a href="#budgets" class="nav-link" aria-label="Budgets" title="Budgets">
                     <i data-lucide="wallet"></i>
                     <span>Budgets</span>
+                </a>
+
+                <a href="#income" class="nav-link" aria-label="Income" title="Income">
+                    <i data-lucide="trending-up"></i>
+                    <span>Income</span>
                 </a>
             </nav>
 
@@ -171,7 +175,7 @@
                 </div>
 
                 <div class="profile-block">
-                    <div class="avatar">S</div>
+                    <div class="avatar profile-user-icon" aria-hidden="true"><i data-lucide="user-round"></i></div>
                     <div class="profile-info">
                         <strong id="sidebarUserName">Personal account</strong>
                         <span>Finance workspace</span>
@@ -208,10 +212,29 @@
 
             <!-- TOP BAR -->
             <header class="topbar">
+                <a href="#overview" class="topbar-brand" aria-label="ExpenseFlow home">
+                    <span class="wordmark-expense">Expense</span><span class="wordmark-flow">Flow</span>
+                </a>
+                <nav class="topnav-links" aria-label="Main navigation">
+                    <a href="#overview" class="nav-link active"><i data-lucide="layout-dashboard"></i><span>Home</span></a>
+                    <a href="#transactions" class="nav-link"><i data-lucide="arrow-left-right"></i><span>Expenses</span></a>
+                    <a href="#budgets" class="nav-link"><i data-lucide="wallet"></i><span>Budget</span></a>
+                    <a href="#income" class="nav-link"><i data-lucide="trending-up"></i><span>Income</span></a>
+                    <div class="more-nav-item" id="moreNavItem">
+                        <button type="button" class="nav-link more-toggle" id="moreMenuButton"
+                                aria-expanded="false" aria-controls="moreMenu">
+                            <i data-lucide="grid-2x2"></i><span>More</span><i data-lucide="chevron-down" class="more-chevron"></i>
+                        </button>
+                        <div class="more-dropdown" id="moreMenu" hidden>
+                            <a href="#add-expense" class="nav-link more-menu-link"><i data-lucide="plus-circle"></i><span>Add Expense</span></a>
+                            <a href="#monthly-report" class="nav-link more-menu-link"><i data-lucide="chart-no-axes-combined"></i><span>Monthly Report</span></a>
+                        </div>
+                    </div>
+                </nav>
                 <div class="breadcrumb">
                     <span>Workspace</span>
                     <i data-lucide="chevron-right"></i>
-                    <strong>Overview</strong>
+                    <strong id="breadcrumbCurrent">Overview</strong>
                 </div>
 
                 <div class="topbar-right">
@@ -226,13 +249,13 @@
 
                     <div class="profile-menu-wrap" id="profileMenuWrap">
                         <button type="button" class="profile-trigger" id="profileButton" aria-expanded="false" aria-controls="profileDropdown">
-                            <span class="topbar-avatar" id="topbarAvatar">E</span>
+                            <span class="topbar-avatar profile-user-icon" id="topbarAvatar" aria-hidden="true"><i data-lucide="user-round"></i></span>
                             <span class="profile-trigger-name" id="topbarUserName">Account</span>
                             <i data-lucide="chevron-down"></i>
                         </button>
                         <div class="profile-dropdown" id="profileDropdown" hidden>
                             <div class="profile-dropdown-head">
-                                <span class="profile-dropdown-avatar" id="dropdownAvatar">E</span>
+                                <span class="profile-dropdown-avatar profile-user-icon" id="dropdownAvatar" aria-hidden="true"><i data-lucide="user-round"></i></span>
                                 <div><strong id="dropdownName">Account</strong><span id="dropdownEmail">Loading account…</span></div>
                             </div>
                             <button type="button" class="profile-menu-item" id="editProfileButton"><i data-lucide="user-round-pen"></i> Edit profile</button>
@@ -514,10 +537,10 @@
                         </div>
 
                         <div class="form-field">
-                            <label for="amount">Amount (₹)</label>
+                            <label for="amount">Amount</label>
 
                             <div class="input-with-prefix">
-                                <span>₹</span>
+                                <span id="expenseCurrencySymbol">₹</span>
                                 <input
                                     type="number"
                                     id="amount"
@@ -657,7 +680,7 @@
                         </div>
 
                         <div class="form-field">
-                            <label for="budgetAmount">Monthly budget (₹)</label>
+                            <label for="budgetAmount">Monthly budget (<span id="budgetCurrencySymbol">₹</span>)</label>
 
                             <input
                                 type="number"
@@ -688,18 +711,35 @@
                 </section>
 
 
-                <!-- FOOTER -->
-                <footer class="page-footer">
-                    <span>
-                        ExpenseFlow
-                        <span class="footer-separator">·</span>
-                        Personal finance workspace
-                    </span>
+                <!-- INCOME MANAGEMENT -->
+                <section class="panel add-expense-panel" id="income">
+                    <div class="transactions-heading">
+                        <div>
+                            <div class="eyebrow"><span class="eyebrow-line"></span>INCOME TRACKING</div>
+                            <h2>Manage income</h2>
+                            <p>Record salary, freelance payments and other income sources.</p>
+                        </div>
+                    </div>
+                    <form id="incomeForm" class="expense-form">
+                        <div class="form-field"><label for="incomeTitle">Income title</label><input id="incomeTitle" maxlength="120" placeholder="e.g. Monthly salary" required></div>
+                        <div class="form-field"><label for="incomeAmount">Amount (<span id="incomeCurrencySymbol">₹</span>)</label><input id="incomeAmount" type="number" min="0.01" step="0.01" required></div>
+                        <div class="form-field"><label for="incomeCategory">Category</label><select id="incomeCategory"><option>Salary</option><option>Freelance</option><option>Business</option><option>Investment</option><option>Gift</option><option>Other</option></select></div>
+                        <div class="form-field"><label for="incomeSource">Source (optional)</label><input id="incomeSource" maxlength="120" placeholder="Company or payer"></div>
+                        <div class="form-field"><label for="incomeDate">Date</label><input id="incomeDate" type="date" required></div>
+                        <div class="form-actions"><span class="secure-note">Your income records are private to your account.</span><button class="primary-button" type="submit">Add income</button></div>
+                    </form>
+                    <div id="incomeMessage" class="auth-message" role="status"></div>
+                    <div id="incomeList"><p class="empty-message">Your income records will appear here.</p></div>
+                </section>
 
-                    <span>Stay aware. Spend smarter.</span>
-                </footer>
 
             </div>
+            <!-- Full-width site footer after all dashboard content -->
+            <footer class="page-footer">
+                <div class="footer-brand"><strong><span class="wordmark-expense">Expense</span><span class="wordmark-flow">Flow</span></strong><p>Stay aware. Spend smarter.</p></div>
+                <div class="footer-links"><a href="#overview">Home</a><a href="#income">Income</a><a href="#transactions">Expenses</a><a href="#budgets">Budget</a></div>
+                <div class="footer-support"><a href="mailto:support@expenseflow.app">Contact &amp; Support</a><span>Made in India · © 2026 ExpenseFlow</span></div>
+            </footer>
         </main>
     </div>
 
@@ -737,10 +777,10 @@
             </div>
 
             <div class="form-field">
-                <label for="editAmount">Amount (₹)</label>
+                <label for="editAmount">Amount</label>
 
                 <div class="input-with-prefix">
-                    <span>₹</span>
+                    <span id="editCurrencySymbol">₹</span>
                     <input type="number" id="editAmount" min="0.01" step="0.01" required>
                 </div>
             </div>
@@ -793,7 +833,7 @@
     <!-- JAVASCRIPT LIBRARIES -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
-    <script src="script.js?v=expenseflow-colourfix-2"></script>
+    <script src="script.js?v=phase3-emerald-navbar"></script>
 
 </body>
 </html>

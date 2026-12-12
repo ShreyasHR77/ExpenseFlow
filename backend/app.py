@@ -6,10 +6,8 @@ import re
 import hashlib
 import hmac
 import secrets
-import time
 import smtplib
 from email.message import EmailMessage
-from collections import defaultdict, deque
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
@@ -85,9 +83,12 @@ def get_csrf_token():
         session[CSRF_SESSION_KEY] = token
     return jsonify({"csrf_token": token})
 
-LOGIN_ATTEMPTS = defaultdict(deque)
 LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5"))
 LOGIN_WINDOW_SECONDS = int(os.getenv("LOGIN_WINDOW_SECONDS", "900"))
+LOGIN_IP_MAX_ATTEMPTS = int(os.getenv("LOGIN_IP_MAX_ATTEMPTS", "20"))
+LOGIN_IP_WINDOW_SECONDS = int(os.getenv("LOGIN_IP_WINDOW_SECONDS", "900"))
+FORGOT_PASSWORD_IP_MAX = int(os.getenv("FORGOT_PASSWORD_IP_MAX", "10"))
+FORGOT_PASSWORD_WINDOW_SECONDS = int(os.getenv("FORGOT_PASSWORD_WINDOW_SECONDS", "3600"))
 OTP_TTL_MINUTES = 5
 OTP_MAX_ATTEMPTS = 5
 OTP_RESEND_SECONDS = 60
@@ -107,6 +108,41 @@ ALLOWED_CATEGORIES = {
 # --------------------------------------------------
 # DATABASE HELPER
 # --------------------------------------------------
+
+def rate_limit_key(scope, value):
+    """Return a non-reversible database key for a rate-limit bucket."""
+    raw = f"{scope}:{value}".encode("utf-8", errors="replace")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def consume_rate_limit(cursor, scope, value, limit, window_seconds):
+    """Atomically count one attempt in a MySQL fixed-window bucket."""
+    key = rate_limit_key(scope, value)
+    cursor.execute(
+        """
+        INSERT INTO rate_limit_buckets (bucket_key, window_started_at, attempt_count)
+        VALUES (%s, UTC_TIMESTAMP(), 1)
+        ON DUPLICATE KEY UPDATE
+            attempt_count = IF(
+                window_started_at <= DATE_SUB(UTC_TIMESTAMP(), INTERVAL %s SECOND),
+                1,
+                attempt_count + 1
+            ),
+            window_started_at = IF(
+                window_started_at <= DATE_SUB(UTC_TIMESTAMP(), INTERVAL %s SECOND),
+                UTC_TIMESTAMP(),
+                window_started_at
+            )
+        """,
+        (key, int(window_seconds), int(window_seconds))
+    )
+    cursor.execute(
+        "SELECT attempt_count, window_started_at FROM rate_limit_buckets WHERE bucket_key=%s",
+        (key,)
+    )
+    row = cursor.fetchone()
+    return bool(row and int(row["attempt_count"]) <= int(limit))
+
 
 def close_database(connection=None, cursor=None):
     if cursor:
@@ -443,6 +479,14 @@ def resend_registration_otp():
     try:
         connection = get_db_connection()
         cursor = connection.cursor(dictionary=True)
+        client_ip = request.remote_addr or "unknown"
+        allowed = consume_rate_limit(
+            cursor, "forgot-password-ip", client_ip,
+            FORGOT_PASSWORD_IP_MAX, FORGOT_PASSWORD_WINDOW_SECONDS
+        )
+        connection.commit()
+        if not allowed:
+            return jsonify({"error": "Too many password reset requests. Please try again later."}), 429
         cursor.execute("SELECT id FROM users WHERE email=%s", (email,))
         if cursor.fetchone():
             return jsonify({"error": "This email is already registered."}), 409
@@ -493,14 +537,6 @@ def login():
             "error": "Email and password are required."
         }), 400
 
-    client_key = (request.remote_addr or "unknown") + ":" + email
-    attempts = LOGIN_ATTEMPTS[client_key]
-    now = time.time()
-    while attempts and now - attempts[0] > LOGIN_WINDOW_SECONDS:
-        attempts.popleft()
-    if len(attempts) >= LOGIN_MAX_ATTEMPTS:
-        return jsonify({"error": "Too many login attempts. Please try again in 15 minutes."}), 429
-
     connection = None
     cursor = None
 
@@ -508,9 +544,22 @@ def login():
         connection = get_db_connection()
         cursor = connection.cursor(dictionary=True)
 
+        client_ip = request.remote_addr or "unknown"
+        allowed_account = consume_rate_limit(
+            cursor, "login-account", f"{client_ip}:{email}",
+            LOGIN_MAX_ATTEMPTS, LOGIN_WINDOW_SECONDS
+        )
+        allowed_ip = consume_rate_limit(
+            cursor, "login-ip", client_ip,
+            LOGIN_IP_MAX_ATTEMPTS, LOGIN_IP_WINDOW_SECONDS
+        )
+        connection.commit()
+        if not allowed_account or not allowed_ip:
+            return jsonify({"error": "Too many login attempts. Please try again later."}), 429
+
         cursor.execute(
             """
-            SELECT id, name, email, password_hash
+            SELECT id, name, email, password_hash, is_active, role
             FROM users
             WHERE email = %s
             """,
@@ -522,12 +571,19 @@ def login():
         if not user or not check_password_hash(
             user["password_hash"], password
         ):
-            attempts.append(now)
             return jsonify({
                 "error": "Invalid email or password."
             }), 401
 
-        attempts.clear()
+        if not user.get("is_active", 1):
+            return jsonify({"error": "This account is inactive. Contact support."}), 403
+
+        cursor.execute(
+            "INSERT INTO login_events(user_id, auth_method, ip_address, user_agent, success) VALUES(%s,'password',%s,%s,1)",
+            (user["id"], request.remote_addr, request.headers.get("User-Agent", "")[:500])
+        )
+        connection.commit()
+
         session.clear()
         session.permanent = True
         session["user_id"] = user["id"]
@@ -554,6 +610,224 @@ def login():
 # USER LOGOUT
 # --------------------------------------------------
 
+@app.route("/google-client-config", methods=["GET"])
+def google_client_config():
+    """Expose only the public Google OAuth client ID to the browser."""
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    if not client_id:
+        return jsonify({"error": "Google Sign-In is not configured yet."}), 503
+    return jsonify({"client_id": client_id})
+
+
+@app.route("/google-login", methods=["POST"])
+def google_login():
+    """Verify a Google Identity Services ID token and create a Flask session."""
+    data = request.get_json(silent=True) or {}
+    credential = data.get("credential")
+    if not isinstance(credential, str) or not credential:
+        return jsonify({"error": "Google credential is missing."}), 400
+
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    if not client_id:
+        return jsonify({"error": "Google Sign-In is not configured."}), 503
+
+    try:
+        from google.oauth2 import id_token
+        from google.auth.transport import requests as google_requests
+        claims = id_token.verify_oauth2_token(
+            credential, google_requests.Request(), client_id
+        )
+    except ImportError:
+        app.logger.error("google-auth package is not installed.")
+        return jsonify({"error": "Google Sign-In dependency is missing on the server."}), 503
+    except ValueError:
+        return jsonify({"error": "Google sign-in token is invalid or expired. Please try again."}), 401
+    except Exception:
+        app.logger.exception("Google token verification failed.")
+        return jsonify({"error": "Unable to verify your Google account."}), 401
+
+    google_sub = str(claims.get("sub", "")).strip()
+    email = str(claims.get("email", "")).strip().lower()
+    name = str(claims.get("name", "Google user")).strip()[:100] or "Google user"
+    email_verified = claims.get("email_verified") is True
+    if not google_sub or not email or not email_verified:
+        return jsonify({"error": "Google must provide a verified email address."}), 403
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute(
+            """SELECT u.id, u.name, u.email, u.is_active, gi.google_sub
+               FROM google_identities gi
+               JOIN users u ON u.id = gi.user_id
+               WHERE gi.google_sub = %s""",
+            (google_sub,)
+        )
+        user = cursor.fetchone()
+
+        if user:
+            if not user.get("is_active", 1):
+                return jsonify({"error": "This account is inactive. Contact support."}), 403
+            user_id = user["id"]
+            display_name = user["name"]
+            user_email = user["email"]
+        else:
+            cursor.execute("SELECT id FROM users WHERE email = %s", (email,))
+            existing = cursor.fetchone()
+            if existing:
+                return jsonify({
+                    "error": "An account already uses this email. Log in with your password first; Google account linking can be added from your profile."
+                }), 409
+
+            # A random unusable password hash satisfies the existing NOT NULL schema.
+            unusable_password = generate_password_hash(secrets.token_urlsafe(48))
+            cursor.execute(
+                "INSERT INTO users (name, email, password_hash) VALUES (%s, %s, %s)",
+                (name, email, unusable_password)
+            )
+            user_id = cursor.lastrowid
+            cursor.execute(
+                "INSERT INTO google_identities (user_id, google_sub, email) VALUES (%s, %s, %s)",
+                (user_id, google_sub, email)
+            )
+            display_name = name
+            user_email = email
+
+        cursor.execute(
+            """INSERT INTO login_events
+               (user_id, auth_method, ip_address, user_agent, success)
+               VALUES (%s, 'google', %s, %s, 1)""",
+            (user_id, request.remote_addr, request.headers.get("User-Agent", "")[:500])
+        )
+        connection.commit()
+
+        session.clear()
+        session.permanent = True
+        session["user_id"] = user_id
+        session["user_name"] = display_name
+        return jsonify({
+            "message": "Google sign-in successful.",
+            "user": {"id": user_id, "name": display_name, "email": user_email}
+        })
+
+    except Exception:
+        if connection:
+            connection.rollback()
+        app.logger.exception("Google login failed.")
+        return jsonify({"error": "Unable to sign in with Google."}), 500
+    finally:
+        close_database(connection, cursor)
+
+
+@app.route("/link-google-account", methods=["POST"])
+def link_google_account():
+    """Link a verified Google identity to the currently logged-in user."""
+
+    user_id = get_logged_in_user()
+    if not user_id:
+        return jsonify({"error": "Please log in first."}), 401
+
+    data = request.get_json(silent=True) or {}
+    credential = data.get("credential")
+
+    if not isinstance(credential, str) or not credential:
+        return jsonify({"error": "Google credential is missing."}), 400
+
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    if not client_id:
+        return jsonify({"error": "Google Sign-In is not configured."}), 503
+
+    try:
+        from google.oauth2 import id_token
+        from google.auth.transport import requests as google_requests
+
+        claims = id_token.verify_oauth2_token(
+            credential,
+            google_requests.Request(),
+            client_id
+        )
+    except ImportError:
+        return jsonify({"error": "Google authentication dependency is missing."}), 503
+    except ValueError:
+        return jsonify({"error": "Invalid or expired Google token."}), 401
+    except Exception:
+        app.logger.exception("Google account-link verification failed.")
+        return jsonify({"error": "Unable to verify Google account."}), 401
+
+    google_sub = str(claims.get("sub", "")).strip()
+    google_email = str(claims.get("email", "")).strip().lower()
+
+    if not google_sub or not google_email or claims.get("email_verified") is not True:
+        return jsonify({"error": "Google must provide a verified email."}), 403
+
+    connection = None
+    cursor = None
+
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute(
+            "SELECT id, email, is_active FROM users WHERE id = %s",
+            (user_id,)
+        )
+        user = cursor.fetchone()
+
+        if not user or not user.get("is_active", 1):
+            return jsonify({"error": "Your account is unavailable."}), 403
+
+        if user["email"].strip().lower() != google_email:
+            return jsonify({
+                "error": "Your Google email must match your registered account email."
+            }), 403
+
+        cursor.execute(
+            "SELECT user_id FROM google_identities WHERE google_sub = %s",
+            (google_sub,)
+        )
+        identity = cursor.fetchone()
+
+        if identity:
+            if identity["user_id"] == user_id:
+                return jsonify({"message": "This Google account is already linked."})
+            return jsonify({
+                "error": "This Google account is already linked to another user."
+            }), 409
+
+        cursor.execute(
+            "SELECT google_sub FROM google_identities WHERE user_id = %s",
+            (user_id,)
+        )
+        existing_link = cursor.fetchone()
+
+        if existing_link:
+            return jsonify({
+                "error": "A Google account is already linked to your account."
+            }), 409
+
+        cursor.execute(
+            """INSERT INTO google_identities
+               (user_id, google_sub, email)
+               VALUES (%s, %s, %s)""",
+            (user_id, google_sub, google_email)
+        )
+
+        connection.commit()
+
+        return jsonify({"message": "Google account linked successfully."})
+
+    except Exception:
+        if connection:
+            connection.rollback()
+        app.logger.exception("Google account linking failed.")
+        return jsonify({"error": "Unable to link Google account."}), 500
+
+    finally:
+        close_database(connection, cursor)
+        
 @app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
@@ -1474,22 +1748,39 @@ def forgot_password():
             cursor.execute("UPDATE password_reset_tokens SET used_at=NOW() WHERE user_id=%s AND used_at IS NULL", (user["id"],))
             cursor.execute("INSERT INTO password_reset_tokens (user_id,token_hash,expires_at) VALUES (%s,%s,DATE_ADD(NOW(), INTERVAL 30 MINUTE))", (user["id"], token_hash))
             connection.commit()
-            smtp_host = os.getenv("SMTP_HOST")
-            if smtp_host:
-                msg = EmailMessage()
-                msg["Subject"] = "ExpenseFlow password reset"
-                msg["From"] = os.getenv("SMTP_FROM", os.getenv("SMTP_USER", ""))
-                msg["To"] = email
-                reset_url = os.getenv("APP_BASE_URL", request.host_url.rstrip("/")) + "/?reset_token=" + token
-                msg.set_content("Use this one-time link within 30 minutes to reset your ExpenseFlow password:\n" + reset_url + "\nIf you did not request this, ignore this email.")
-                with smtplib.SMTP(smtp_host, int(os.getenv("SMTP_PORT", "587")), timeout=15) as server:
+            # Use the same MAIL_* settings as registration OTP delivery.
+            # The previous code used SMTP_* names, which could be unset even
+            # when Gmail settings were already configured for registration.
+            mail_server = os.getenv("MAIL_SERVER", "smtp.gmail.com")
+            mail_port = int(os.getenv("MAIL_PORT", "587"))
+            mail_username = os.getenv("MAIL_USERNAME")
+            mail_password = "".join(os.getenv("MAIL_PASSWORD", "").split())
+            sender = os.getenv("MAIL_DEFAULT_SENDER") or mail_username
+
+            if not mail_username or not mail_password or not sender:
+                raise RuntimeError(
+                    "Email sender settings are incomplete. Configure MAIL_USERNAME, "
+                    "MAIL_PASSWORD, and MAIL_DEFAULT_SENDER in .env."
+                )
+
+            msg = EmailMessage()
+            msg["Subject"] = "ExpenseFlow password reset"
+            msg["From"] = sender
+            msg["To"] = email
+            reset_url = os.getenv("APP_BASE_URL", request.host_url.rstrip("/")) + "/?reset_token=" + token
+            msg.set_content(
+                "Use this one-time link within 30 minutes to reset your ExpenseFlow password:\\n"
+                + reset_url
+                + "\\nIf you did not request this, ignore this email."
+            )
+
+            with smtplib.SMTP(mail_server, mail_port, timeout=20) as server:
+                server.ehlo()
+                if os.getenv("MAIL_USE_TLS", "True").lower() == "true":
                     server.starttls()
-                    smtp_user = os.getenv("SMTP_USER")
-                    if smtp_user:
-                        server.login(smtp_user, os.getenv("SMTP_PASSWORD", ""))
-                    server.send_message(msg)
-            elif os.getenv("APP_ENV", "development").lower() != "production":
-                app.logger.warning("SMTP_HOST is not configured; reset email was not sent.")
+                    server.ehlo()
+                server.login(mail_username, mail_password)
+                server.send_message(msg)
         return jsonify({"message": "If an account exists for that email, password reset instructions will be sent."})
     except Exception:
         if connection: connection.rollback()
@@ -1590,9 +1881,110 @@ def process_due_recurring_expenses():
     finally:
         close_database(connection, cursor)
 
+
+
+# --------------------------------------------------
+# INCOME MANAGEMENT (additive feature)
+# --------------------------------------------------
+
+@app.route("/income", methods=["GET", "POST"])
+def manage_income():
+    user_id = get_logged_in_user()
+    if not user_id:
+        return jsonify({"error": "Please log in to continue."}), 401
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+        if request.method == "POST":
+            data = request.get_json(silent=True) or {}
+            title = str(data.get("title", "")).strip()[:120]
+            category = str(data.get("category", "Other")).strip()[:60]
+            source = str(data.get("source", "")).strip()[:120]
+            income_date = str(data.get("income_date", "")).strip()
+            amount = validate_amount(data.get("amount"))
+            if not title or not amount or not income_date:
+                return jsonify({"error": "Enter a valid title, amount and date."}), 400
+            try:
+                date.fromisoformat(income_date)
+            except ValueError:
+                return jsonify({"error": "Enter a valid income date."}), 400
+            cursor.execute(
+                "INSERT INTO income (user_id, title, amount, category, source, income_date) VALUES (%s,%s,%s,%s,%s,%s)",
+                (user_id, title, amount, category or "Other", source, income_date)
+            )
+            connection.commit()
+            return jsonify({"message": "Income added successfully.", "id": cursor.lastrowid}), 201
+
+        cursor.execute(
+            "SELECT id, title, amount, category, source, income_date, created_at FROM income WHERE user_id=%s ORDER BY income_date DESC, id DESC",
+            (user_id,)
+        )
+        rows = cursor.fetchall()
+        return jsonify({"income": [{**row, "amount": float(row["amount"]), "income_date": row["income_date"].isoformat()} for row in rows]})
+    except Exception:
+        if connection:
+            connection.rollback()
+        app.logger.exception("Income request failed")
+        return jsonify({"error": "Unable to process income request."}), 500
+    finally:
+        close_database(connection, cursor)
+
+
+@app.route("/income/<int:income_id>", methods=["PUT", "DELETE"])
+def update_or_delete_income(income_id):
+    user_id = get_logged_in_user()
+    if not user_id:
+        return jsonify({"error": "Please log in to continue."}), 401
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute("SELECT id FROM income WHERE id=%s AND user_id=%s", (income_id, user_id))
+        if not cursor.fetchone():
+            return jsonify({"error": "Income record not found."}), 404
+        if request.method == "DELETE":
+            cursor.execute("DELETE FROM income WHERE id=%s AND user_id=%s", (income_id, user_id))
+            connection.commit()
+            return jsonify({"message": "Income deleted successfully."})
+        data = request.get_json(silent=True) or {}
+        title = str(data.get("title", "")).strip()[:120]
+        category = str(data.get("category", "Other")).strip()[:60]
+        source = str(data.get("source", "")).strip()[:120]
+        income_date = str(data.get("income_date", "")).strip()
+        amount = validate_amount(data.get("amount"))
+        if not title or not amount:
+            return jsonify({"error": "Enter a valid title and amount."}), 400
+        try:
+            date.fromisoformat(income_date)
+        except ValueError:
+            return jsonify({"error": "Enter a valid income date."}), 400
+        cursor.execute("UPDATE income SET title=%s, amount=%s, category=%s, source=%s, income_date=%s WHERE id=%s AND user_id=%s",
+                       (title, amount, category or "Other", source, income_date, income_id, user_id))
+        connection.commit()
+        return jsonify({"message": "Income updated successfully."})
+    except Exception:
+        if connection:
+            connection.rollback()
+        app.logger.exception("Income update failed")
+        return jsonify({"error": "Unable to update income."}), 500
+    finally:
+        close_database(connection, cursor)
+
 # --------------------------------------------------
 # APPLICATION START
 # --------------------------------------------------
+
+# Full feature pack (savings, subscriptions, debts, accounts, calendar, notifications, admin).
+from features.api import features as feature_blueprint
+app.register_blueprint(feature_blueprint)
+
+@app.route("/features")
+def feature_portal():
+    return send_from_directory(FRONTEND_DIR, "features.html")
 
 if __name__ == "__main__":
     app.run(debug=os.getenv("FLASK_DEBUG", "False").lower() == "true")

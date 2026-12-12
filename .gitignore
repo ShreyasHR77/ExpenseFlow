@@ -1,4 +1,4 @@
-# Byte-compiled / optimized / DLL files
+﻿# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
 *$py.class
@@ -227,6 +227,19 @@ __marimo__/
 # User uploaded files
 uploads/
 receipts/
+
+# Environment and secrets
+
+.vscode/
+env/
+*.bak
+*.before-*
+
+# Additional local files
+.vscode/
+env/
+*.bak
+*.before-*
 
 # Environment and secrets
 .env.*

@@ -53,6 +53,38 @@ app.config.update(
     SESSION_REFRESH_EACH_REQUEST=True
 )
 
+
+# --------------------------------------------------
+# CSRF PROTECTION
+# --------------------------------------------------
+
+CSRF_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+CSRF_SESSION_KEY = "csrf_token"
+
+@app.before_request
+def enforce_csrf_protection():
+    """Require a session-bound CSRF token for every state-changing request."""
+    if request.method in CSRF_SAFE_METHODS:
+        return None
+
+    expected_token = session.get(CSRF_SESSION_KEY)
+    supplied_token = request.headers.get("X-CSRF-Token", "")
+
+    if (not expected_token or not supplied_token or
+            not hmac.compare_digest(expected_token, supplied_token)):
+        return jsonify({"error": "Your security token is missing or expired. Refresh the page and try again."}), 403
+
+    return None
+
+@app.route("/csrf-token", methods=["GET"])
+def get_csrf_token():
+    """Create or return the CSRF token associated with this browser session."""
+    token = session.get(CSRF_SESSION_KEY)
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session[CSRF_SESSION_KEY] = token
+    return jsonify({"csrf_token": token})
+
 LOGIN_ATTEMPTS = defaultdict(deque)
 LOGIN_MAX_ATTEMPTS = int(os.getenv("LOGIN_MAX_ATTEMPTS", "5"))
 LOGIN_WINDOW_SECONDS = int(os.getenv("LOGIN_WINDOW_SECONDS", "900"))

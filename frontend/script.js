@@ -2,6 +2,68 @@
 // EXPENSEFLOW - MAIN JAVASCRIPT
 // ==========================================
 
+// Attach the session-bound CSRF token to every state-changing API request.
+// GET requests remain unchanged; the token is fetched lazily and refreshed if needed.
+const expenseFlowNativeFetch = window.fetch.bind(window);
+let expenseFlowCsrfToken = null;
+let expenseFlowCsrfRequest = null;
+
+async function getExpenseFlowCsrfToken(forceRefresh = false) {
+    if (forceRefresh) expenseFlowCsrfToken = null;
+    if (expenseFlowCsrfToken) return expenseFlowCsrfToken;
+    if (!expenseFlowCsrfRequest) {
+        expenseFlowCsrfRequest = expenseFlowNativeFetch("/csrf-token", {
+            method: "GET",
+            credentials: "same-origin",
+            headers: { "Accept": "application/json" }
+        }).then(async response => {
+            if (!response.ok) throw new Error("Unable to initialize the security token. Refresh the page.");
+            const data = await response.json();
+            if (!data.csrf_token) throw new Error("The server did not provide a security token.");
+            expenseFlowCsrfToken = data.csrf_token;
+            return expenseFlowCsrfToken;
+        }).finally(() => {
+            expenseFlowCsrfRequest = null;
+        });
+    }
+    return expenseFlowCsrfRequest;
+}
+
+window.fetch = async (resource, options = {}) => {
+    const method = String(options.method || "GET").toUpperCase();
+    if (["GET", "HEAD", "OPTIONS"].includes(method)) {
+        return expenseFlowNativeFetch(resource, options);
+    }
+
+    const token = await getExpenseFlowCsrfToken();
+    const headers = new Headers(options.headers || {});
+    headers.set("X-CSRF-Token", token);
+    const response = await expenseFlowNativeFetch(resource, {
+        ...options,
+        headers,
+        credentials: options.credentials || "same-origin"
+    });
+
+    const requestUrl = typeof resource === "string" ? resource : resource.url;
+    const sessionChangingRoute = /\/(login|logout|verify-registration-otp|delete-account)$/.test(new URL(requestUrl, window.location.origin).pathname);
+    if (response.ok && sessionChangingRoute) {
+        // These routes may clear or replace the Flask session. Fetch a fresh token
+        // before the next state-changing request.
+        expenseFlowCsrfToken = null;
+    }
+
+    if (response.status === 403) {
+        // A stale token is discarded; the next state-changing request fetches a new one.
+        const responseCopy = response.clone();
+        let body = {};
+        try { body = await responseCopy.json(); } catch (_) {}
+        if (body.error && /security token|csrf/i.test(body.error)) {
+            expenseFlowCsrfToken = null;
+        }
+    }
+    return response;
+};
+
 const authScreen = document.getElementById("authScreen");
 const appShell = document.getElementById("appShell");
 
@@ -45,12 +107,12 @@ const categoryIcons = {
 };
 
 const chartColors = [
-    "#159b62",
-    "#4285d4",
-    "#8063c9",
-    "#d98b32",
-    "#38b878",
-    "#91b7a0"
+    "#2868d8",
+    "#4b8cf0",
+    "#6f9fe8",
+    "#2456a6",
+    "#91baff",
+    "#b7d0f5"
 ];
 
 
@@ -58,24 +120,65 @@ const chartColors = [
 // COMMON HELPERS
 // ==========================================
 
+function getSelectedCurrency() {
+    const code = String(cachedProfile?.currency || "INR").trim().toUpperCase();
+    return /^[A-Z]{3}$/.test(code) ? code : "INR";
+}
+
+function getCurrencySymbol() {
+    try {
+        return new Intl.NumberFormat("en-IN", {
+            style: "currency",
+            currency: getSelectedCurrency(),
+            currencyDisplay: "narrowSymbol"
+        }).formatToParts(0).find(part => part.type === "currency")?.value || getSelectedCurrency();
+    } catch {
+        return "₹";
+    }
+}
+
 function formatCurrency(amount) {
-    return new Intl.NumberFormat("en-IN", {
-        style: "currency",
-        currency: "INR",
-        minimumFractionDigits: 2
-    }).format(Number(amount) || 0);
+    const value = Number(amount);
+    try {
+        return new Intl.NumberFormat("en-IN", {
+            style: "currency",
+            currency: getSelectedCurrency(),
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2
+        }).format(Number.isFinite(value) ? value : 0);
+    } catch {
+        return new Intl.NumberFormat("en-IN", {
+            style: "currency", currency: "INR", minimumFractionDigits: 2
+        }).format(Number.isFinite(value) ? value : 0);
+    }
 }
 
 function formatDate(dateString) {
     if (!dateString) return "—";
+    const parts = String(dateString).slice(0, 10).split("-");
+    if (parts.length !== 3 || parts.some(part => !/^\d+$/.test(part))) return String(dateString);
+    const [year, month, day] = parts;
+    const format = cachedProfile?.date_format || "DD-MM-YYYY";
+    if (format === "MM-DD-YYYY") return `${month}-${day}-${year}`;
+    if (format === "YYYY-MM-DD") return `${year}-${month}-${day}`;
+    return `${day}-${month}-${year}`;
+}
 
-    const date = new Date(dateString + "T00:00:00");
-
-    return date.toLocaleDateString("en-IN", {
-        day: "2-digit",
-        month: "short",
-        year: "numeric"
+function updateCurrencySymbols() {
+    const symbol = getCurrencySymbol();
+    ["expenseCurrencySymbol", "editCurrencySymbol", "budgetCurrencySymbol"].forEach(id => {
+        const element = document.getElementById(id);
+        if (element) element.textContent = symbol;
     });
+}
+
+function refreshLocalizedUI() {
+    updateCurrencySymbols();
+    updateDashboard(allExpenses);
+    renderCharts(allExpenses);
+    applyFilters();
+    displayBudgets(currentBudgets);
+    generateMonthlyReport();
 }
 
 function getToday() {
@@ -560,8 +663,8 @@ function renderCharts(expenses) {
             datasets: [{
                 label: "Monthly spending",
                 data: monthlyValues,
-                backgroundColor: "#159b62",
-                hoverBackgroundColor: "#087747",
+                backgroundColor: "#2868d8",
+                hoverBackgroundColor: "#1d55b5",
                 borderRadius: 7,
                 maxBarThickness: 42
             }]
@@ -589,18 +692,18 @@ function renderCharts(expenses) {
                         display: false
                     },
                     ticks: {
-                        color: "#718076"
+                        color: document.documentElement.dataset.theme === "dark" ? "#bfcee2" : "#71819a"
                     }
                 },
 
                 y: {
                     beginAtZero: true,
                     grid: {
-                        color: "#edf2ee"
+                        color: document.documentElement.dataset.theme === "dark" ? "#405571" : "#e7eef9"
                     },
                     ticks: {
-                        color: "#718076",
-                        callback: value => "₹" + value
+                        color: document.documentElement.dataset.theme === "dark" ? "#bfcee2" : "#71819a",
+                        callback: value => formatCurrency(value)
                     }
                 }
             }
@@ -628,9 +731,9 @@ function renderCharts(expenses) {
 
                     backgroundColor: hasCategories
                         ? chartColors
-                        : ["#e8eee9"],
+                        : [document.documentElement.dataset.theme === "dark" ? "#405571" : "#e7eef9"],
 
-                    borderColor: "#ffffff",
+                    borderColor: document.documentElement.dataset.theme === "dark" ? "#1b2638" : "#ffffff",
                     borderWidth: 4,
                     hoverOffset: 7
                 }]
@@ -646,7 +749,7 @@ function renderCharts(expenses) {
                         display: hasCategories,
                         position: "bottom",
                         labels: {
-                            color: "#647368",
+                            color: document.documentElement.dataset.theme === "dark" ? "#bfcee2" : "#64748b",
                             padding: 15,
                             usePointStyle: true
                         }
@@ -1458,15 +1561,68 @@ document.getElementById("exportCsvButton")
 // SIDEBAR NAVIGATION
 // ==========================================
 
-document.querySelectorAll(".nav-link").forEach(link => {
-    link.addEventListener("click", () => {
-        document.querySelectorAll(".nav-link").forEach(item => {
-            item.classList.remove("active");
-        });
+const sidebarLinks = Array.from(document.querySelectorAll(".nav-link[href^=\"#\"]"));
+const breadcrumbCurrent = document.querySelector(".breadcrumb strong");
+const navSectionNames = {
+    overview: "Overview",
+    transactions: "Transactions",
+    "add-expense": "Add expense",
+    budgets: "Budgets"
+};
 
-        link.classList.add("active");
+function setActiveNavigation(sectionId, updateHash = false) {
+    const name = navSectionNames[sectionId];
+    if (!name) return;
+    sidebarLinks.forEach(link => {
+        const isActive = link.getAttribute("href") === `#${sectionId}`;
+        link.classList.toggle("active", isActive);
+        if (isActive) link.setAttribute("aria-current", "location");
+        else link.removeAttribute("aria-current");
+    });
+    if (breadcrumbCurrent) breadcrumbCurrent.textContent = name;
+    if (updateHash && window.location.hash !== `#${sectionId}`) {
+        history.replaceState(null, "", `#${sectionId}`);
+    }
+}
+
+sidebarLinks.forEach(link => {
+    link.addEventListener("click", event => {
+        const sectionId = link.getAttribute("href").slice(1);
+        const target = document.getElementById(sectionId);
+        if (!target) return;
+        event.preventDefault();
+        setActiveNavigation(sectionId, true);
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
     });
 });
+
+// Scroll Spy: keep the sidebar and breadcrumb synchronized with natural scrolling.
+let scrollSpyTicking = false;
+function updateNavigationFromScroll() {
+    if (scrollSpyTicking) return;
+    scrollSpyTicking = true;
+    window.requestAnimationFrame(() => {
+        const marker = (document.querySelector(".topbar")?.getBoundingClientRect().bottom || 0) + 28;
+        let currentId = "overview";
+        ["transactions", "add-expense", "budgets"].forEach(id => {
+            const section = document.getElementById(id);
+            if (section && section.getBoundingClientRect().top <= marker) currentId = id;
+        });
+        const pageBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+        if (pageBottom) currentId = "budgets";
+        setActiveNavigation(currentId, false);
+        scrollSpyTicking = false;
+    });
+}
+
+window.addEventListener("scroll", updateNavigationFromScroll, { passive: true });
+window.addEventListener("resize", updateNavigationFromScroll);
+window.addEventListener("hashchange", () => {
+    const id = window.location.hash.slice(1);
+    if (navSectionNames[id]) setActiveNavigation(id, false);
+});
+setActiveNavigation(navSectionNames[window.location.hash.slice(1)] ? window.location.hash.slice(1) : "overview", false);
+updateNavigationFromScroll();
 
 
 
@@ -1507,6 +1663,7 @@ async function loadProfileDetails() {
     document.getElementById("profileEmailInput").value = profile.email || "";
     document.getElementById("profileCurrencyInput").value = profile.currency || "INR";
     document.getElementById("profileDateFormatInput").value = profile.date_format || "DD-MM-YYYY";
+    refreshLocalizedUI();
 }
 
 function closeProfileDropdown() {
@@ -1624,6 +1781,7 @@ if (themeToggle) themeToggle.addEventListener("click", () => {
     const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     localStorage.setItem("expenseflow-theme", next);
     applyTheme(next);
+    renderCharts(allExpenses);
 });
 
 // Consume one-time password reset links supplied in the URL query string.
@@ -1643,5 +1801,6 @@ if (resetToken) {
 
 setupReportControls();
 setDefaultExpenseDate();
+updateCurrencySymbols();
 refreshIcons();
 checkSession();

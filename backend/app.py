@@ -12,6 +12,7 @@ from email.message import EmailMessage
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+import urllib.error
 
 from flask import (
     Flask,
@@ -183,7 +184,7 @@ def validate_expense(data):
     title = str(data.get("title", "")).strip()
     category = str(data.get("category", "")).strip()
     description = str(data.get("description", "")).strip()
-    payment_method = str(data.get("payment_method", "Cash")).strip()
+    payment_method = str(data.get("payment_mettplib.SMTPhod", "Cash")).strip()
     tags = str(data.get("tags", "")).strip()
     amount = validate_amount(data.get("amount"))
 
@@ -345,8 +346,13 @@ def send_registration_otp(email, otp):
         method="POST"
     )
 
+try:
     with urllib.request.urlopen(request, timeout=20) as response:
         response.read()
+except urllib.error.HTTPError as error:
+    print("RESEND ERROR:", error.code)
+    print("RESEND DETAILS:", error.read().decode("utf-8"))
+    raise
 
 
 

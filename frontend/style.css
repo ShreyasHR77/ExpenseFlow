@@ -3321,38 +3321,11 @@ body { background: #f3faf6; }
 
 
 /* PHASE 3.1 PATCH — functional More menu and E-only profile marks */
-.more-nav-item { position:relative; display:flex; align-items:center; }
-.topnav-links .more-toggle {
-    appearance:none; border:1px solid transparent; cursor:pointer;
-    font:inherit; background:transparent;
-}
-.topnav-links .more-toggle .more-chevron { width:13px; height:13px; margin-left:1px; }
-.more-dropdown {
-    position:absolute; top:calc(100% + 9px); right:0; z-index:1205;
-    display:grid; gap:4px; min-width:210px; padding:8px;
-    background:#fff; border:1px solid #dceee5; border-radius:14px;
-    box-shadow:0 16px 38px rgba(8,45,34,.16);
-}
-.more-dropdown[hidden] { display:none !important; }
-.topnav-links .more-dropdown .nav-link {
-    width:100%; min-height:40px; justify-content:flex-start;
-    padding:0 11px; border:0; border-radius:9px; font-size:13px;
-}
-.topnav-links .more-dropdown .nav-link svg { display:block; }
-.topnav-links .more-dropdown .nav-link:hover { background:#e8f8f0; }
-:root[data-theme="dark"] .more-dropdown {
-    background:#13291e; border-color:#28563d; box-shadow:0 16px 38px rgba(0,0,0,.35);
-}
-:root[data-theme="dark"] .topnav-links .more-dropdown .nav-link { color:#b7d1c2 !important; }
-:root[data-theme="dark"] .topnav-links .more-dropdown .nav-link:hover {
-    color:#7ee6a8 !important; background:#183e2b !important;
-}
-/* Explicitly suppress the legacy generated-avatar background on E-logo wrappers. */
+:root[data-theme="dark"] :root[data-theme="dark"] :root[data-theme="dark"] /* Explicitly suppress the legacy generated-avatar background on E-logo wrappers. */
 .logo-avatar { background-image:none !important; }
 .logo-avatar img { display:block !important; visibility:visible !important; opacity:1 !important; }
 @media (max-width:600px) {
-    .more-dropdown { right:0; min-width:190px; }
-}
+    }
 
 @media (max-width:900px) {
     .topnav-links { overflow:visible !important; flex-wrap:wrap !important; }
@@ -3550,8 +3523,7 @@ body { background: #f3faf6; }
 }
 .topnav-links::-webkit-scrollbar { display: none; }
 .topnav-links > .nav-link,
-.topnav-links > .more-nav-item { flex: 0 0 auto !important; }
-.topnav-links .nav-link {
+.topnav-links > .topnav-links .nav-link {
     min-height: 42px;
     padding-inline: clamp(8px, 1vw, 14px) !important;
     white-space: nowrap !important;

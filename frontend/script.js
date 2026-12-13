@@ -1963,37 +1963,6 @@ sidebarLinks.forEach(link => {
     });
 });
 
-// More menu: toggle on click, close after navigation, outside click, or Escape.
-const moreMenuButton = document.getElementById("moreMenuButton");
-const moreMenu = document.getElementById("moreMenu");
-const moreNavItem = document.getElementById("moreNavItem");
-
-function closeMoreMenu() {
-    if (!moreMenuButton || !moreMenu) return;
-    moreMenu.hidden = true;
-    moreMenuButton.setAttribute("aria-expanded", "false");
-}
-
-if (moreMenuButton && moreMenu && moreNavItem) {
-    moreMenuButton.addEventListener("click", () => {
-        const willOpen = moreMenu.hidden;
-        moreMenu.hidden = !willOpen;
-        moreMenuButton.setAttribute("aria-expanded", String(willOpen));
-    });
-
-    moreMenu.querySelectorAll(".more-menu-link").forEach(link => {
-        link.addEventListener("click", closeMoreMenu);
-    });
-
-    document.addEventListener("click", event => {
-        if (!moreNavItem.contains(event.target)) closeMoreMenu();
-    });
-
-    document.addEventListener("keydown", event => {
-        if (event.key === "Escape") closeMoreMenu();
-    });
-}
-
 // Scroll Spy: keep the sidebar and breadcrumb synchronized with natural scrolling.
 let scrollSpyTicking = false;
 function updateNavigationFromScroll() {

@@ -336,7 +336,8 @@ def send_registration_otp(email, otp):
         "text": message.get_content()
     }
 
-    request = urllib.request.Request(
+    
+    resend_request = urllib.request.Request(
         "https://api.resend.com/emails",
         data=json.dumps(payload).encode("utf-8"),
         headers={
@@ -346,13 +347,14 @@ def send_registration_otp(email, otp):
         method="POST"
     )
 
-try:
-    with urllib.request.urlopen(request, timeout=20) as response:
-        response.read()
-except urllib.error.HTTPError as error:
-    print("RESEND ERROR:", error.code)
-    print("RESEND DETAILS:", error.read().decode("utf-8"))
-    raise
+    try:
+        with urllib.request.urlopen(resend_request, timeout=20) as response:
+            response.read()
+    except urllib.error.HTTPError as error:
+        print("RESEND ERROR:", error.code)
+        print("RESEND DETAILS:", error.read().decode("utf-8"))
+        raise
+
 
 
 

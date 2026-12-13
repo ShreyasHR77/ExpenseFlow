@@ -720,6 +720,24 @@
                             <p>Record salary, freelance payments and other income sources.</p>
                         </div>
                     </div>
+                    <div class="income-monthly-summary">
+                        <div class="income-summary-heading">
+                            <div>
+                                <h3>Monthly financial summary</h3>
+                                <p>Compare your income and expenditure for a selected month.</p>
+                            </div>
+                            <div class="form-field income-month-picker">
+                                <label for="incomeSummaryMonth">Select month</label>
+                                <input id="incomeSummaryMonth" type="month">
+                            </div>
+                        </div>
+                        <div class="income-summary-cards">
+                            <article class="income-summary-card"><span>Total income</span><strong id="monthlyIncomeTotal">₹0.00</strong></article>
+                            <article class="income-summary-card"><span>Total expenditure</span><strong id="monthlyExpenseTotal">₹0.00</strong></article>
+                            <article class="income-summary-card income-net-card"><span>Net balance</span><strong id="monthlyNetBalance">₹0.00</strong></article>
+                        </div>
+                        <p id="incomeSummaryMessage" class="income-summary-message" role="status"></p>
+                    </div>
                     <form id="incomeForm" class="expense-form">
                         <div class="form-field"><label for="incomeTitle">Income title</label><input id="incomeTitle" maxlength="120" placeholder="e.g. Monthly salary" required></div>
                         <div class="form-field"><label for="incomeAmount">Amount (<span id="incomeCurrencySymbol">₹</span>)</label><input id="incomeAmount" type="number" min="0.01" step="0.01" required></div>

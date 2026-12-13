@@ -3475,3 +3475,46 @@ body { background: #f3faf6; }
 .profile-user-icon{display:inline-grid!important;place-items:center!important;width:34px!important;height:34px!important;flex:0 0 34px!important;color:#16865c!important;background:#eaf7ef!important;border:1px solid #d3ecdc!important;border-radius:50%!important;box-shadow:none!important;background-image:none!important}.profile-user-icon svg{width:17px!important;height:17px!important;stroke-width:1.8!important}
 :root[data-theme="dark"] .profile-user-icon{color:#8de4b7!important;background:#203b2e!important;border-color:#355c45!important}
 @media(max-width:600px){.topbar-brand{font-size:19px!important}.auth-brand{font-size:26px!important}}
+
+
+/* Monthly income and expenditure summary */
+.income-monthly-summary {
+    margin: 22px 0 26px;
+    padding: 20px;
+    border: 1px solid var(--border-color, rgba(148, 163, 184, 0.22));
+    border-radius: 16px;
+    background: var(--card-background, rgba(148, 163, 184, 0.06));
+}
+.income-summary-heading {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 18px;
+    margin-bottom: 18px;
+}
+.income-summary-heading h3 { margin: 0 0 5px; }
+.income-summary-heading p { margin: 0; color: var(--muted-text, #87909f); }
+.income-month-picker { min-width: 180px; }
+.income-summary-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+}
+.income-summary-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+    padding: 17px;
+    border: 1px solid var(--border-color, rgba(148, 163, 184, 0.2));
+    border-radius: 12px;
+    background: var(--surface-color, rgba(255, 255, 255, 0.035));
+}
+.income-summary-card span { color: var(--muted-text, #87909f); font-size: 0.9rem; }
+.income-summary-card strong { overflow-wrap: anywhere; font-size: clamp(1.1rem, 2vw, 1.45rem); }
+.income-net-card strong.negative { color: #e05252; }
+.income-summary-message { margin: 10px 0 0; color: var(--muted-text, #87909f); font-size: 0.88rem; }
+@media (max-width: 700px) {
+    .income-summary-heading { align-items: stretch; flex-direction: column; }
+    .income-summary-cards { grid-template-columns: 1fr; }
+}

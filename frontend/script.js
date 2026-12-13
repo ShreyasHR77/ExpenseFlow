@@ -2147,13 +2147,59 @@ const incomeForm = document.getElementById("incomeForm");
 const incomeList = document.getElementById("incomeList");
 const incomeDateInput = document.getElementById("incomeDate");
 if (incomeDateInput && !incomeDateInput.value) incomeDateInput.value = new Date().toISOString().slice(0, 10);
+const incomeSummaryMonth = document.getElementById("incomeSummaryMonth");
+const monthlyIncomeTotal = document.getElementById("monthlyIncomeTotal");
+const monthlyExpenseTotal = document.getElementById("monthlyExpenseTotal");
+const monthlyNetBalance = document.getElementById("monthlyNetBalance");
+const incomeSummaryMessage = document.getElementById("incomeSummaryMessage");
 
+function getLocalMonthValue() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
+if (incomeSummaryMonth && !incomeSummaryMonth.value) {
+    incomeSummaryMonth.value = getLocalMonthValue();
+}
+
+async function loadMonthlyIncomeSummary() {
+    if (!incomeSummaryMonth || !monthlyIncomeTotal || !monthlyExpenseTotal || !monthlyNetBalance) return;
+
+    const month = incomeSummaryMonth.value;
+    if (!month) return;
+
+    try {
+        if (incomeSummaryMessage) incomeSummaryMessage.textContent = "";
+
+        const response = await fetch(`/income/monthly-summary?month=${encodeURIComponent(month)}`);
+        const data = await response.json();
+
+        if (!response.ok) {
+            throw new Error(data.error || "Unable to load monthly summary.");
+        }
+
+        monthlyIncomeTotal.textContent = formatCurrency(data.total_income);
+        monthlyExpenseTotal.textContent = formatCurrency(data.total_expenditure);
+        monthlyNetBalance.textContent = formatCurrency(data.net_balance);
+
+        monthlyNetBalance.classList.toggle("negative", Number(data.net_balance) < 0);
+    } catch (error) {
+        if (incomeSummaryMessage) {
+            incomeSummaryMessage.textContent = error.message;
+        }
+    }
+}
+
+if (incomeSummaryMonth) {
+    incomeSummaryMonth.addEventListener("change", loadMonthlyIncomeSummary);
+}
 async function loadIncome() {
     if (!incomeList) return;
     try {
         const response = await fetch("/income");
         if (!response.ok) throw new Error("Unable to load income records.");
         const data = await response.json();
+        await loadMonthlyIncomeSummary();
         if (!data.income || !data.income.length) {
             incomeList.innerHTML = '<p class="empty-message">No income records yet. Add your first income above.</p>';
             return;

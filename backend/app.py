@@ -1933,6 +1933,55 @@ def manage_income():
         close_database(connection, cursor)
 
 
+@app.route("/income/monthly-summary", methods=["GET"])
+def monthly_income_summary():
+    user_id = get_logged_in_user()
+    if not user_id:
+        return jsonify({"error": "Please log in to continue."}), 401
+
+    month_value = str(request.args.get("month", "")).strip()
+    try:
+        selected_month = date.fromisoformat(month_value + "-01")
+        if selected_month.strftime("%Y-%m") != month_value:
+            raise ValueError("Invalid month")
+        start_date = selected_month
+        if selected_month.month == 12:
+            end_date = date(selected_month.year + 1, 1, 1)
+        else:
+            end_date = date(selected_month.year, selected_month.month + 1, 1)
+    except ValueError:
+        return jsonify({"error": "Select a valid month in YYYY-MM format."}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+        cursor.execute(
+            "SELECT COALESCE(SUM(amount), 0) AS total FROM income "
+            "WHERE user_id=%s AND income_date >= %s AND income_date < %s",
+            (user_id, start_date, end_date)
+        )
+        total_income = float(cursor.fetchone()["total"] or 0)
+        cursor.execute(
+            "SELECT COALESCE(SUM(amount), 0) AS total FROM expenses "
+            "WHERE user_id=%s AND expense_date >= %s AND expense_date < %s",
+            (user_id, start_date, end_date)
+        )
+        total_expenditure = float(cursor.fetchone()["total"] or 0)
+        return jsonify({
+            "month": month_value,
+            "total_income": total_income,
+            "total_expenditure": total_expenditure,
+            "net_balance": total_income - total_expenditure
+        })
+    except Exception:
+        app.logger.exception("Monthly income summary failed")
+        return jsonify({"error": "Unable to load the monthly summary."}), 500
+    finally:
+        close_database(connection, cursor)
+
+
 @app.route("/income/<int:income_id>", methods=["PUT", "DELETE"])
 def update_or_delete_income(income_id):
     user_id = get_logged_in_user()

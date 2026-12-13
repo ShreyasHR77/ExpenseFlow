@@ -676,31 +676,59 @@ async function handleGoogleLinkCredential(response) {
 window.handleGoogleLinkCredential = handleGoogleLinkCredential;
 async function initializeGoogleSignIn() {
     if (!googleSignInSection) return;
+
+    const googleButtonHost = document.getElementById("googleSignInButton");
+    const setGoogleMessage = (message) => {
+        if (googleLoginMessage) {
+            googleLoginMessage.textContent = message || "";
+            googleLoginMessage.hidden = !message;
+        }
+    };
+
     try {
-        const configResponse = await fetch("/google-client-config", { credentials: "same-origin" });
+        const configResponse = await fetch("/google-client-config", {
+            credentials: "same-origin",
+            cache: "no-store"
+        });
         const config = await readResponse(configResponse);
         if (!configResponse.ok || !config.client_id) {
-            googleSignInSection.hidden = true;
-            return;
+            throw new Error(config.error || "Google Sign-In is not configured.");
         }
-        const loadGoogleScript = () => new Promise((resolve, reject) => {
-            if (window.google?.accounts?.id) return resolve();
-            const existing = document.querySelector('script[data-google-identity="true"]');
-            if (existing) {
-                existing.addEventListener("load", resolve, { once: true });
-                existing.addEventListener("error", reject, { once: true });
-                return;
+
+        // A previous script tag may already have fired its load event. Poll for
+        // the GIS API as well, so initialization cannot get stuck on that event.
+        const waitForGoogleIdentity = () => new Promise((resolve, reject) => {
+            const ready = () => Boolean(window.google?.accounts?.id);
+            if (ready()) return resolve();
+
+            let script = document.querySelector('script[src*="accounts.google.com/gsi/client"]');
+            if (!script) {
+                script = document.createElement("script");
+                script.src = "https://accounts.google.com/gsi/client";
+                script.async = true;
+                script.defer = true;
+                script.dataset.googleIdentity = "true";
+                document.head.appendChild(script);
             }
-            const script = document.createElement("script");
-            script.src = "https://accounts.google.com/gsi/client";
-            script.async = true;
-            script.defer = true;
-            script.dataset.googleIdentity = "true";
-            script.onload = resolve;
-            script.onerror = reject;
-            document.head.appendChild(script);
+
+            const startedAt = Date.now();
+            const check = window.setInterval(() => {
+                if (ready()) {
+                    window.clearInterval(check);
+                    window.clearTimeout(timeout);
+                    resolve();
+                } else if (Date.now() - startedAt > 10000) {
+                    window.clearInterval(check);
+                    reject(new Error("Google Sign-In could not load. Check your internet connection or browser console."));
+                }
+            }, 100);
+            const timeout = window.setTimeout(() => {
+                window.clearInterval(check);
+                reject(new Error("Google Sign-In took too long to load."));
+            }, 10500);
         });
-        await loadGoogleScript();
+
+        await waitForGoogleIdentity();
         window.googleClientId = config.client_id;
         window.google.accounts.id.initialize({
             client_id: config.client_id,
@@ -708,13 +736,46 @@ async function initializeGoogleSignIn() {
             auto_select: false,
             cancel_on_tap_outside: true
         });
-        window.google.accounts.id.renderButton(
-            document.getElementById("googleSignInButton"),
-            { theme: "outline", size: "large", shape: "rectangular", text: "continue_with", width: 320 }
-        );
+
+        const renderGoogleButton = () => {
+            if (!googleButtonHost || !window.google?.accounts?.id) return;
+            googleButtonHost.replaceChildren();
+
+            // Always render the full Google button, including on phones.
+            // The host width is measured after layout so the iframe fits the card.
+            const availableWidth = Math.floor(
+                googleButtonHost.getBoundingClientRect().width ||
+                googleButtonHost.parentElement?.getBoundingClientRect().width ||
+                320
+            );
+            const buttonWidth = Math.max(200, Math.min(availableWidth, 400));
+
+            window.google.accounts.id.renderButton(googleButtonHost, {
+                type: "standard",
+                theme: "outline",
+                size: "large",
+                shape: "rectangular",
+                text: "continue_with",
+                width: buttonWidth
+            });
+        };
+
+        googleSignInSection.hidden = false;
+        setGoogleMessage("");
+        renderGoogleButton();
+
+        if (!window.expenseFlowGoogleResizeBound) {
+            let resizeTimer;
+            window.addEventListener("resize", () => {
+                window.clearTimeout(resizeTimer);
+                resizeTimer = window.setTimeout(renderGoogleButton, 180);
+            }, { passive: true });
+            window.expenseFlowGoogleResizeBound = true;
+        }
     } catch (error) {
         console.error("Google Sign-In initialization failed:", error);
-        googleSignInSection.hidden = true;
+        googleSignInSection.hidden = false;
+        setGoogleMessage("Google Sign-In is temporarily unavailable. Please use email and password.");
     }
 }
 initializeGoogleSignIn();
@@ -1196,7 +1257,21 @@ async function loadExpenses() {
 
         const result = await readResponse(response);
 
-        allExpenses = Array.isArray(result) ? result : [];
+        // Support either a plain array or the common { expenses: [...] } API shape.
+        const expenseRows = Array.isArray(result)
+            ? result
+            : Array.isArray(result.expenses)
+                ? result.expenses
+                : Array.isArray(result.data)
+                    ? result.data
+                    : null;
+
+        if (!expenseRows) {
+            console.error("Unexpected /expenses response:", result);
+            throw new Error("The server response did not contain an expense list. Please check the /expenses API.");
+        }
+
+        allExpenses = expenseRows;
 
         updateDashboard(allExpenses);
         renderCharts(allExpenses);
@@ -1224,6 +1299,13 @@ async function loadExpenses() {
 
 expenseForm.addEventListener("submit", async event => {
     event.preventDefault();
+
+    const submitButton = expenseForm.querySelector('button[type="submit"]');
+    if (submitButton?.disabled) return;
+    if (submitButton) {
+        submitButton.disabled = true;
+        submitButton.dataset.originalText = submitButton.textContent.trim();
+    }
 
     const data = {
         title: document.getElementById("title").value.trim(),
@@ -1267,6 +1349,11 @@ expenseForm.addEventListener("submit", async event => {
     } catch (error) {
         console.error("Add expense error:", error);
         showToast(error.message || "Unable to connect to the server.", "error");
+    } finally {
+        if (submitButton) {
+            submitButton.disabled = false;
+            delete submitButton.dataset.originalText;
+        }
     }
 });
 
@@ -1969,19 +2056,46 @@ const accountModalBackdrop = document.getElementById("accountModalBackdrop");
 const editProfileForm = document.getElementById("editProfileForm");
 const changePasswordForm = document.getElementById("changePasswordForm");
 let cachedProfile = null;
+let profileDetailsLoaded = false;
+let profileRequest = null;
 
-async function loadProfileDetails() {
-    const response = await fetch("/profile", { credentials: "same-origin" });
-    const profile = await readResponse(response);
-    if (!response.ok) throw new Error(profile.error || "Unable to load profile.");
+function applyProfileDetails(profile) {
     cachedProfile = profile;
+    profileDetailsLoaded = true;
+
     document.getElementById("dropdownName").textContent = profile.name || "Account";
     document.getElementById("dropdownEmail").textContent = profile.email || "Email unavailable";
     document.getElementById("profileNameInput").value = profile.name || "";
     document.getElementById("profileEmailInput").value = profile.email || "";
     document.getElementById("profileCurrencyInput").value = profile.currency || "INR";
     document.getElementById("profileDateFormatInput").value = profile.date_format || "DD-MM-YYYY";
-    refreshLocalizedUI();
+}
+
+async function loadProfileDetails(force = false) {
+    if (!force && profileDetailsLoaded && cachedProfile) {
+        applyProfileDetails(cachedProfile);
+        return cachedProfile;
+    }
+
+    if (profileRequest) return profileRequest;
+
+    profileRequest = (async () => {
+        const response = await fetch("/profile", { credentials: "same-origin" });
+        const profile = await readResponse(response);
+
+        if (!response.ok) {
+            throw new Error(profile.error || "Unable to load profile.");
+        }
+
+        applyProfileDetails(profile);
+        return profile;
+    })();
+
+    try {
+        return await profileRequest;
+    } finally {
+        profileRequest = null;
+    }
 }
 
 function closeProfileDropdown() {
@@ -1991,19 +2105,30 @@ function closeProfileDropdown() {
 }
 
 if (profileButton) {
-    profileButton.addEventListener("click", async () => {
+    profileButton.addEventListener("click", () => {
         const opening = profileDropdown.hidden;
+
         closeProfileDropdown();
+
         if (!opening) return;
-        try {
-            await loadProfileDetails();
-            profileDropdown.hidden = false;
-            profileButton.setAttribute("aria-expanded", "true");
-        } catch (error) {
-            console.error("Profile load error:", error);
-            profileDropdown.hidden = false;
-            document.getElementById("dropdownEmail").textContent = error.message;
-            profileButton.setAttribute("aria-expanded", "true");
+
+        // Show the dropdown immediately.
+        profileDropdown.hidden = false;
+        profileButton.setAttribute("aria-expanded", "true");
+
+        // Load profile details in the background.
+        if (!profileDetailsLoaded) {
+            document.getElementById("dropdownEmail").textContent =
+                "Loading account details...";
+
+            loadProfileDetails().catch(error => {
+                console.error("Profile load error:", error);
+
+                if (!profileDropdown.hidden) {
+                    document.getElementById("dropdownEmail").textContent =
+                        "Unable to load account details.";
+                }
+            });
         }
     });
 }
@@ -2054,7 +2179,8 @@ editProfileForm.addEventListener("submit", async event => {
         document.getElementById("dropdownName").textContent = payload.name;
         message.textContent = "Profile updated successfully.";
         message.className = "account-form-message success";
-        await loadProfileDetails();
+        await loadProfileDetails(true);
+        if (typeof refreshLocalizedUI === "function") refreshLocalizedUI();
     } catch (error) {
         message.textContent = error.message;
         message.className = "account-form-message error";
@@ -2247,7 +2373,16 @@ if (incomeList) {
     incomeList.addEventListener("click", async event => {
         const button = event.target.closest(".income-delete");
         if (!button) return;
-        if (!window.confirm("Delete this income record?")) return;
+        const incomeEntry = button.closest(".income-entry");
+        const incomeTitle = incomeEntry?.querySelector(".income-entry-details strong")?.textContent?.trim() || "this income record";
+        const incomeAmount = incomeEntry?.querySelector(".income-entry-amount")?.textContent?.trim() || "";
+        const confirmed = await window.showConfirmDialog({
+            title: "Delete income record?",
+            description: `Are you sure you want to delete “${incomeTitle}”${incomeAmount ? ` (${incomeAmount})` : ""}? This action cannot be undone.`,
+            confirmText: "Delete income",
+            danger: true
+        });
+        if (!confirmed) return;
         try {
             const response = await fetch(`/income/${Number(button.dataset.id)}`, {method:"DELETE"});
             const result = await response.json();

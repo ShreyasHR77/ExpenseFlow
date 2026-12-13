@@ -3518,3 +3518,281 @@ body { background: #f3faf6; }
     .income-summary-heading { align-items: stretch; flex-direction: column; }
     .income-summary-cards { grid-template-columns: 1fr; }
 }
+
+
+/* ==========================================================
+   EXPENSEFLOW FINAL UI PATCH
+   Stable single-row navigation, responsive overflow and polish.
+========================================================== */
+.topbar {
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: clamp(10px, 1.5vw, 22px) !important;
+    min-width: 0;
+}
+.topbar-brand {
+    flex: 0 0 auto !important;
+    white-space: nowrap !important;
+}
+.topnav-links {
+    display: flex !important;
+    flex: 1 1 auto !important;
+    flex-wrap: nowrap !important;
+    justify-content: center !important;
+    align-items: center !important;
+    min-width: 0 !important;
+    overflow-x: auto !important;
+    overflow-y: visible !important;
+    white-space: nowrap !important;
+    scrollbar-width: none;
+    overscroll-behavior-x: contain;
+}
+.topnav-links::-webkit-scrollbar { display: none; }
+.topnav-links > .nav-link,
+.topnav-links > .more-nav-item { flex: 0 0 auto !important; }
+.topnav-links .nav-link {
+    min-height: 42px;
+    padding-inline: clamp(8px, 1vw, 14px) !important;
+    white-space: nowrap !important;
+    border-radius: 12px !important;
+    transition: background-color .16s ease, color .16s ease, border-color .16s ease;
+}
+.topbar-right {
+    flex: 0 0 auto !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: clamp(6px, .8vw, 12px) !important;
+    margin-left: auto;
+    white-space: nowrap;
+}
+.topnav-links .nav-link:focus-visible,
+.topbar button:focus-visible,
+.primary-button:focus-visible,
+.secondary-button:focus-visible {
+    outline: 3px solid rgba(70, 126, 232, .28);
+    outline-offset: 2px;
+}
+.panel, .stat-card, .income-entry, .profile-dropdown, .account-modal, .edit-dialog {
+    transition: box-shadow .18s ease, border-color .18s ease, transform .18s ease;
+}
+.stat-card:hover, .panel:hover {
+    box-shadow: 0 12px 32px rgba(35, 48, 75, .075);
+}
+button, .nav-link { -webkit-tap-highlight-color: transparent; }
+
+@media (max-width: 1120px) {
+    .topbar { gap: 10px !important; padding-inline: 16px !important; }
+    .topnav-links { justify-content: flex-start !important; }
+    .topnav-links .nav-link { padding-inline: 9px !important; font-size: 12px !important; }
+    .breadcrumb { display: none !important; }
+}
+@media (max-width: 760px) {
+    .topbar {
+        flex-wrap: wrap !important;
+        row-gap: 8px !important;
+        padding: 10px 14px !important;
+        height: auto !important;
+    }
+    .topbar-brand { order: 1; }
+    .topbar-right { order: 2; margin-left: auto !important; }
+    .topnav-links {
+        order: 3;
+        flex: 1 0 100% !important;
+        width: 100%;
+        justify-content: flex-start !important;
+        padding: 2px 0 4px;
+        gap: 4px !important;
+    }
+    .topnav-links .nav-link {
+        min-height: 38px !important;
+        padding-inline: 10px !important;
+        font-size: 12px !important;
+    }
+    .topnav-links .nav-link svg { display: none; }
+    .live-indicator, .profile-trigger-name { display: none !important; }
+    .topbar-right { gap: 7px !important; }
+}
+@media (max-width: 420px) {
+    .topbar-brand { font-size: 17px !important; }
+    .topnav-links .nav-link { padding-inline: 8px !important; }
+}
+
+/* Google Identity Services icon-only button on narrow screens. */
+#googleSignInButton {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 44px;
+}
+#googleSignInButton iframe { max-width: 100%; }
+
+/* Branded confirmation dialog created by showConfirmDialog(). */
+.ef-confirm-card {
+    width: min(440px, calc(100vw - 32px));
+    padding: 26px;
+    border: 1px solid var(--border, #e4e8f0);
+    border-radius: 22px;
+    background: var(--surface, #fff);
+    color: var(--text, #252b3d);
+    box-shadow: 0 24px 80px rgba(22, 35, 58, .22);
+}
+.ef-confirm-card h2 {
+    margin: 0 0 9px;
+    color: inherit;
+    font-size: 21px;
+    letter-spacing: -.025em;
+}
+.ef-confirm-card p {
+    margin: 0;
+    color: var(--text-soft, #667087);
+    line-height: 1.6;
+}
+.ef-confirm-card .ef-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 24px;
+}
+.ef-confirm-card button {
+    min-height: 42px;
+    padding: 0 17px;
+    border-radius: 11px;
+    font: inherit;
+    font-weight: 650;
+    cursor: pointer;
+}
+.ef-confirm-card .ef-dialog-danger {
+    color: #fff;
+    background: #d94c5c;
+    border: 1px solid #d94c5c;
+}
+.ef-confirm-card .ef-dialog-danger:hover { background: #bd3547; }
+.ef-confirm-card .ef-dialog-secondary {
+    color: var(--text, #252b3d);
+    background: var(--surface-soft, #f5f7fb);
+    border: 1px solid var(--border, #e4e8f0);
+}
+:root[data-theme="dark"] .ef-confirm-card {
+    background: #1b2638;
+    border-color: #33445d;
+    color: #edf4ff;
+}
+:root[data-theme="dark"] .ef-confirm-card p { color: #b6c4d8; }
+
+
+/* Google Sign-In: prevent iframe/button overflow on narrow screens. */
+.google-signin-section {
+    width: 100%;
+    min-width: 0;
+}
+.google-signin-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+.google-signin-button > div,
+.google-signin-button iframe {
+    max-width: 100% !important;
+}
+@media (max-width: 760px) {
+    .google-signin-button {
+        min-height: 48px;
+        width: 100%;
+    }
+    .google-signin-button > div {
+        margin-inline: auto !important;
+    }
+}
+
+
+/* EXPENSEFLOW FINAL RESPONSIVE FIXES */
+.google-signin-section,
+.google-signin-button {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+}
+.google-signin-button {
+    min-height: 48px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    overflow: hidden !important;
+}
+.google-signin-button > div {
+    max-width: 100% !important;
+    margin-inline: auto !important;
+}
+.google-signin-button iframe {
+    max-width: 100% !important;
+}
+
+/* Footer markup is text-only; use three real columns, not an empty logo column. */
+.page-footer {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) minmax(0, 1fr) !important;
+    align-items: center !important;
+    gap: 22px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+    margin: 0 !important;
+    margin-top: auto !important;
+    padding: 30px clamp(18px, 4vw, 64px) 26px !important;
+}
+.footer-brand {
+    display: block !important;
+    min-width: 0 !important;
+    grid-template-columns: none !important;
+}
+.footer-brand strong {
+    display: inline-flex !important;
+    align-items: baseline !important;
+    white-space: nowrap !important;
+    margin: 0 !important;
+}
+.footer-brand p {
+    margin: 8px 0 0 !important;
+    line-height: 1.5 !important;
+}
+.footer-links {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    justify-content: center !important;
+    align-items: center !important;
+    gap: 10px 18px !important;
+}
+.footer-support {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: flex-end !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    text-align: right !important;
+}
+.footer-links a, .footer-support a {
+    text-decoration: none !important;
+    white-space: nowrap;
+}
+@media (max-width: 760px) {
+    .page-footer {
+        grid-template-columns: 1fr !important;
+        justify-items: center !important;
+        text-align: center !important;
+        gap: 18px !important;
+        padding: 26px 18px 22px !important;
+    }
+    .footer-brand, .footer-links, .footer-support {
+        width: 100% !important;
+        justify-content: center !important;
+        align-items: center !important;
+        text-align: center !important;
+    }
+    .footer-links { gap: 12px 18px !important; }
+    .footer-support { flex-direction: column !important; }
+}

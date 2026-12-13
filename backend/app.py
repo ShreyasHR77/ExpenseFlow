@@ -8,11 +8,10 @@ import hmac
 import secrets
 import json
 import urllib.request
-from email.message import EmailMessage
+import urllib.error
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-import urllib.error
 
 from flask import (
     Flask,
@@ -31,7 +30,11 @@ from database import get_db_connection
 # APPLICATION CONFIGURATION
 # --------------------------------------------------
 
+from dotenv import load_dotenv
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BASE_DIR / ".env")
+
 FRONTEND_DIR = BASE_DIR / "frontend"
 
 app = Flask(
@@ -184,7 +187,7 @@ def validate_expense(data):
     title = str(data.get("title", "")).strip()
     category = str(data.get("category", "")).strip()
     description = str(data.get("description", "")).strip()
-    payment_method = str(data.get("payment_mettplib.SMTPhod", "Cash")).strip()
+    payment_method = str(data.get("payment_method", "Cash")).strip()
     tags = str(data.get("tags", "")).strip()
     amount = validate_amount(data.get("amount"))
 
@@ -312,52 +315,56 @@ def registration_otp_hash(email, otp):
 
 
 
-def send_registration_otp(email, otp):
-    api_key = os.getenv("RESEND_API_KEY")
-    sender = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+def send_transactional_email(to_email, subject, text_content):
+    """Send a transactional email through the Brevo HTTPS API."""
+    api_key = os.getenv("BREVO_API_KEY")
+    sender = os.getenv("BREVO_FROM_EMAIL", "expenseflow.teams@gmail.com")
 
     if not api_key:
-        raise RuntimeError("RESEND_API_KEY is missing.")
-
-    message = EmailMessage()
-    message["Subject"] = "Your ExpenseFlow verification code"
-    message["From"] = sender
-    message["To"] = email
-    message.set_content(
-        f"Your ExpenseFlow verification code is: {otp}\n\n"
-        f"This code expires in {OTP_TTL_MINUTES} minutes.\n"
-        "If you did not request this code, you can ignore this email."
-    )
+        raise RuntimeError("BREVO_API_KEY is missing. Configure it in the environment.")
+    if not sender:
+        raise RuntimeError("BREVO_FROM_EMAIL is missing. Configure a verified Brevo sender.")
 
     payload = {
-        "from": sender,
-        "to": [email],
-        "subject": str(message["Subject"]),
-        "text": message.get_content()
+        "sender": {"name": "ExpenseFlow", "email": sender},
+        "to": [{"email": to_email}],
+        "subject": subject,
+        "textContent": text_content
     }
 
-    
-    resend_request = urllib.request.Request(
-        "https://api.resend.com/emails",
+    api_request = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
         data=json.dumps(payload).encode("utf-8"),
-       headers={
-    "Authorization": f"Bearer {api_key}",
-    "Content-Type": "application/json",
-    "Accept": "application/json",
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-},
+        headers={
+            "api-key": api_key,
+            "Content-Type": "application/json",
+            "accept": "application/json"
+        },
         method="POST"
     )
 
     try:
-        with urllib.request.urlopen(resend_request, timeout=20) as response:
+        with urllib.request.urlopen(api_request, timeout=20) as response:
             response.read()
     except urllib.error.HTTPError as error:
-        print("RESEND ERROR:", error.code)
-        print("RESEND DETAILS:", error.read().decode("utf-8"))
-        raise
+        # Include Brevo's response for diagnosis, but never log the API key.
+        details = error.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"Brevo email request failed (HTTP {error.code}): {details}") from None
+    except urllib.error.URLError as error:
+        raise RuntimeError(f"Unable to reach Brevo email service: {error.reason}") from None
 
 
+def send_registration_otp(email, otp):
+    text_content = (
+        f"Your ExpenseFlow verification code is: {otp}\n\n"
+        f"This code expires in {OTP_TTL_MINUTES} minutes.\n"
+        "If you did not request this code, you can ignore this email."
+    )
+    send_transactional_email(
+        email,
+        "Your ExpenseFlow verification code",
+        text_content
+    )
 
 
 def validate_registration_details(data):
@@ -1770,51 +1777,17 @@ def forgot_password():
             cursor.execute("UPDATE password_reset_tokens SET used_at=NOW() WHERE user_id=%s AND used_at IS NULL", (user["id"],))
             cursor.execute("INSERT INTO password_reset_tokens (user_id,token_hash,expires_at) VALUES (%s,%s,DATE_ADD(NOW(), INTERVAL 30 MINUTE))", (user["id"], token_hash))
             connection.commit()
-            
-            api_key = os.getenv("RESEND_API_KEY")
-            sender = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
-
-            if not api_key:
-                raise RuntimeError("RESEND_API_KEY is missing.")
-
-            msg = EmailMessage()
-            msg["Subject"] = "ExpenseFlow password reset"
-            msg["From"] = sender
-            msg["To"] = email
-
-            reset_url = (
-                os.getenv("APP_BASE_URL", request.host_url.rstrip("/"))
-                + "/?reset_token=" + token
-            )
-
-            msg.set_content(
+            reset_url = os.getenv("APP_BASE_URL", request.host_url.rstrip("/")) + "/?reset_token=" + token
+            text_content = (
                 "Use this one-time link within 30 minutes to reset your ExpenseFlow password:\n"
                 + reset_url
                 + "\nIf you did not request this, ignore this email."
             )
-
-            payload = {
-                "from": sender,
-                "to": [email],
-                "subject": str(msg["Subject"]),
-                "text": msg.get_content()
-            }
-
-            resend_request = urllib.request.Request(
-                "https://api.resend.com/emails",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                    "Accept": "application/json",
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
-                },
-                method="POST"
+            send_transactional_email(
+                email,
+                "ExpenseFlow password reset",
+                text_content
             )
-
-            with urllib.request.urlopen(resend_request, timeout=20) as response:
-                response.read()
-
         return jsonify({"message": "If an account exists for that email, password reset instructions will be sent."})
     except Exception:
         if connection: connection.rollback()

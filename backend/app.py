@@ -6,7 +6,8 @@ import re
 import hashlib
 import hmac
 import secrets
-import smtplib
+import json
+import urllib.request
 from email.message import EmailMessage
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -309,15 +310,13 @@ def registration_otp_hash(email, otp):
     return hmac.new(secret, message, hashlib.sha256).hexdigest()
 
 
-def send_registration_otp(email, otp):
-    mail_server = os.getenv("MAIL_SERVER", "smtp.gmail.com")
-    mail_port = int(os.getenv("MAIL_PORT", "587"))
-    mail_username = os.getenv("MAIL_USERNAME")
-    mail_password = "".join(os.getenv("MAIL_PASSWORD", "").split())
-    sender = os.getenv("MAIL_DEFAULT_SENDER") or mail_username
 
-    if not mail_username or not mail_password or not sender:
-        raise RuntimeError("Email sender settings are incomplete in .env.")
+def send_registration_otp(email, otp):
+    api_key = os.getenv("RESEND_API_KEY")
+    sender = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
+
+    if not api_key:
+        raise RuntimeError("RESEND_API_KEY is missing.")
 
     message = EmailMessage()
     message["Subject"] = "Your ExpenseFlow verification code"
@@ -329,13 +328,26 @@ def send_registration_otp(email, otp):
         "If you did not request this code, you can ignore this email."
     )
 
-    with smtplib.SMTP(mail_server, mail_port, timeout=20) as smtp:
-        smtp.ehlo()
-        if os.getenv("MAIL_USE_TLS", "True").lower() == "true":
-            smtp.starttls()
-            smtp.ehlo()
-        smtp.login(mail_username, mail_password)
-        smtp.send_message(message)
+    payload = {
+        "from": sender,
+        "to": [email],
+        "subject": str(message["Subject"]),
+        "text": message.get_content()
+    }
+
+    request = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json"
+        },
+        method="POST"
+    )
+
+    with urllib.request.urlopen(request, timeout=20) as response:
+        response.read()
+
 
 
 def validate_registration_details(data):
@@ -1748,39 +1760,49 @@ def forgot_password():
             cursor.execute("UPDATE password_reset_tokens SET used_at=NOW() WHERE user_id=%s AND used_at IS NULL", (user["id"],))
             cursor.execute("INSERT INTO password_reset_tokens (user_id,token_hash,expires_at) VALUES (%s,%s,DATE_ADD(NOW(), INTERVAL 30 MINUTE))", (user["id"], token_hash))
             connection.commit()
-            # Use the same MAIL_* settings as registration OTP delivery.
-            # The previous code used SMTP_* names, which could be unset even
-            # when Gmail settings were already configured for registration.
-            mail_server = os.getenv("MAIL_SERVER", "smtp.gmail.com")
-            mail_port = int(os.getenv("MAIL_PORT", "587"))
-            mail_username = os.getenv("MAIL_USERNAME")
-            mail_password = "".join(os.getenv("MAIL_PASSWORD", "").split())
-            sender = os.getenv("MAIL_DEFAULT_SENDER") or mail_username
+            
+            api_key = os.getenv("RESEND_API_KEY")
+            sender = os.getenv("RESEND_FROM_EMAIL", "onboarding@resend.dev")
 
-            if not mail_username or not mail_password or not sender:
-                raise RuntimeError(
-                    "Email sender settings are incomplete. Configure MAIL_USERNAME, "
-                    "MAIL_PASSWORD, and MAIL_DEFAULT_SENDER in .env."
-                )
+            if not api_key:
+                raise RuntimeError("RESEND_API_KEY is missing.")
 
             msg = EmailMessage()
             msg["Subject"] = "ExpenseFlow password reset"
             msg["From"] = sender
             msg["To"] = email
-            reset_url = os.getenv("APP_BASE_URL", request.host_url.rstrip("/")) + "/?reset_token=" + token
-            msg.set_content(
-                "Use this one-time link within 30 minutes to reset your ExpenseFlow password:\\n"
-                + reset_url
-                + "\\nIf you did not request this, ignore this email."
+
+            reset_url = (
+                os.getenv("APP_BASE_URL", request.host_url.rstrip("/"))
+                + "/?reset_token=" + token
             )
 
-            with smtplib.SMTP(mail_server, mail_port, timeout=20) as server:
-                server.ehlo()
-                if os.getenv("MAIL_USE_TLS", "True").lower() == "true":
-                    server.starttls()
-                    server.ehlo()
-                server.login(mail_username, mail_password)
-                server.send_message(msg)
+            msg.set_content(
+                "Use this one-time link within 30 minutes to reset your ExpenseFlow password:\n"
+                + reset_url
+                + "\nIf you did not request this, ignore this email."
+            )
+
+            payload = {
+                "from": sender,
+                "to": [email],
+                "subject": str(msg["Subject"]),
+                "text": msg.get_content()
+            }
+
+            resend_request = urllib.request.Request(
+                "https://api.resend.com/emails",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json"
+                },
+                method="POST"
+            )
+
+            with urllib.request.urlopen(resend_request, timeout=20) as response:
+                response.read()
+
         return jsonify({"message": "If an account exists for that email, password reset instructions will be sent."})
     except Exception:
         if connection: connection.rollback()
